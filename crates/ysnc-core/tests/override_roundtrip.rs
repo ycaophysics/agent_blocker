@@ -116,6 +116,7 @@ fn start_backend(db: &PathBuf) -> Option<Backend> {
 }
 
 fn awaiting_approval(store: &Store) -> Commitment {
+    store.set_setting("lock_mode", "accountable").unwrap();
     store
         .upsert_contact(&Contact {
             id: "c1".into(),

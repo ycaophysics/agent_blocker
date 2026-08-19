@@ -217,6 +217,36 @@ impl MatchKind {
     }
 }
 
+/// How hard giving up is.
+///
+/// Completing a task always texts the designated person, then unlocks when
+/// that text is accepted. Honor: giving up also texts them the override notice,
+/// then unlocks — nobody has to reply. Accountable: giving up stays locked
+/// until they text yes, recorded on a website you do not control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LockMode {
+    Honor,
+    Accountable,
+}
+
+impl LockMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Honor => "honor",
+            Self::Accountable => "accountable",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "honor" => Some(Self::Honor),
+            "accountable" => Some(Self::Accountable),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -228,6 +258,10 @@ pub struct AppSettings {
     pub backend_client_token_configured: bool,
     /// Human-readable description of where credentials really live.
     pub credential_storage: String,
+    pub lock_mode: LockMode,
+    /// False until the user picks a mode (or a pre-mode install already had
+    /// the hard path fully configured).
+    pub lock_mode_chosen: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

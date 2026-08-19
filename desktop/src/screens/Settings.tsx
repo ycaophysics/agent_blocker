@@ -1,8 +1,26 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api";
-import type { AppSettings, Contact, ProtectedTool, Commitment } from "../types";
+import type { AppSettings, Contact, LockMode, ProtectedTool, Commitment } from "../types";
+import { Field } from "@/components/field";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { formatError } from "@/lib/format";
+import { isAccountable } from "@/lib/setup";
+import { cn } from "@/lib/utils";
 
-export function SettingsScreen() {
+export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [tools, setTools] = useState<ProtectedTool[]>([]);
@@ -19,6 +37,8 @@ export function SettingsScreen() {
   const [clientToken, setClientToken] = useState("");
   const [testing, setTesting] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<Contact | null>(null);
+  const [pendingHonor, setPendingHonor] = useState(false);
 
   async function load() {
     setLoadError("");
@@ -32,16 +52,18 @@ export function SettingsScreen() {
     setContacts(c);
     setTools(t);
     setTemplates(r.filter((row) => row.state === "ACTIVE"));
+    onChanged?.();
   }
 
   useEffect(() => {
-    load().catch((err) => setLoadError(String(err)));
+    load().catch((err) => setLoadError(formatError(err)));
   }, []);
 
   async function saveSettings(e: FormEvent) {
     e.preventDefault();
     if (!settings) return;
     setError("");
+    setNotice("");
     try {
       const next = await api.saveSettings({
         displayName: settings.displayName,
@@ -57,14 +79,41 @@ export function SettingsScreen() {
       setApiSecret("");
       setSigning("");
       setClientToken("");
-      setNotice(`Settings saved. Credentials are stored in the ${next.credentialStorage}.`);
+      setNotice(`Saved. Credentials are in the ${next.credentialStorage}.`);
+      onChanged?.();
     } catch (err) {
-      setError(String(err));
+      setError(formatError(err));
+    }
+  }
+
+  async function saveLockMode(mode: LockMode) {
+    if (!settings) return;
+    setError("");
+    setNotice("");
+    try {
+      const next = await api.saveSettings({
+        displayName: settings.displayName,
+        backendUrl: settings.backendUrl,
+        sendblueFromNumber: settings.sendblueFromNumber,
+        lockMode: mode,
+      });
+      setSettings(next);
+      setPendingHonor(false);
+      setNotice(
+        mode === "honor"
+          ? "You can give up without waiting for a reply. Finishing a task still texts them."
+          : "Giving up stays locked until they text yes. Finish Setup if the website is missing.",
+      );
+      onChanged?.();
+    } catch (err) {
+      setError(formatError(err));
+      setPendingHonor(false);
     }
   }
 
   async function addContact(e: FormEvent) {
     e.preventDefault();
+    setError("");
     try {
       await api.saveContact({
         name,
@@ -76,7 +125,7 @@ export function SettingsScreen() {
       setPhone("");
       await load();
     } catch (err) {
-      setError(String(err));
+      setError(formatError(err));
     }
   }
 
@@ -87,259 +136,417 @@ export function SettingsScreen() {
     try {
       setNotice(await api.testBackendConnection());
     } catch (err) {
-      setError(String(err));
+      setError(formatError(err));
     } finally {
       setTesting(false);
     }
   }
 
-  async function removeContact(id: string, contactName: string) {
+  async function confirmRemoveContact() {
+    if (!pendingDelete) return;
     setError("");
     setNotice("");
     try {
-      const blocking = await api.contactBlockingTasks(id);
+      const blocking = await api.contactBlockingTasks(pendingDelete.id);
       if (blocking.length > 0) {
         setError(
-          `${contactName} is the accountability contact for: ${blocking.join("; ")}. ` +
-            "Close or override those first."
+          `${pendingDelete.name} is the accountability contact for: ${blocking.join("; ")}. Close or override those first.`,
         );
+        setPendingDelete(null);
         return;
       }
-      if (!window.confirm(`Remove ${contactName}?`)) return;
-      await api.deleteContact(id);
+      await api.deleteContact(pendingDelete.id);
+      setPendingDelete(null);
       await load();
     } catch (err) {
-      setError(String(err));
+      setError(formatError(err));
+      setPendingDelete(null);
     }
   }
 
   async function addTool(e: FormEvent) {
     e.preventDefault();
+    setError("");
     try {
       await api.addTool(toolName, processName);
       setToolName("");
       setProcessName("");
       await load();
     } catch (err) {
-      setError(String(err));
+      setError(formatError(err));
     }
   }
 
   if (!settings) {
     return loadError ? (
-      <section>
-        <p className="error">Settings could not be loaded: {loadError}</p>
-        <button
-          className="primary"
-          onClick={() => load().catch((err) => setLoadError(String(err)))}
-        >
+      <Alert variant="destructive">
+        <AlertTitle>Settings could not load</AlertTitle>
+        <AlertDescription>{loadError}</AlertDescription>
+        <Button className="mt-3" size="lg" onClick={() => load().catch((err) => setLoadError(formatError(err)))}>
           Try again
-        </button>
-      </section>
+        </Button>
+      </Alert>
     ) : (
-      <p className="muted">Loading…</p>
+      <p className="text-muted-foreground">Loading…</p>
     );
   }
 
   return (
-    <section className="stack">
-      <h1>Settings</h1>
-      {loadError && <p className="error">{loadError}</p>}
-      {error && <p className="error">{error}</p>}
-      {notice && <p className="ok">{notice}</p>}
-
-      <form className="stack card" onSubmit={saveSettings}>
-        <h2>Identity and Sendblue</h2>
-        <label>
-          Your name (used in messages)
-          <input
-            value={settings.displayName}
-            onChange={(e) => setSettings({ ...settings, displayName: e.target.value })}
-            placeholder="Yuxuan"
-          />
-        </label>
-        <label>
-          Backend URL
-          <input
-            value={settings.backendUrl}
-            onChange={(e) => setSettings({ ...settings, backendUrl: e.target.value })}
-          />
-        </label>
-        <label>
-          Sendblue from-number (E.164)
-          <input
-            value={settings.sendblueFromNumber}
-            onChange={(e) =>
-              setSettings({ ...settings, sendblueFromNumber: e.target.value })
-            }
-            placeholder="+15551234567"
-          />
-        </label>
-        <label>
-          Sendblue API key id {settings.sendblueConfigured ? "(saved)" : ""}
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="Leave blank to keep existing"
-            autoComplete="off"
-          />
-        </label>
-        <label>
-          Sendblue API secret
-          <input
-            type="password"
-            value={apiSecret}
-            onChange={(e) => setApiSecret(e.target.value)}
-            placeholder="Leave blank to keep existing"
-            autoComplete="off"
-          />
-        </label>
-        <label>
-          Override signing secret {settings.overrideSigningSecretConfigured ? "(saved)" : ""}
-          <input
-            type="password"
-            value={signing}
-            onChange={(e) => setSigning(e.target.value)}
-            placeholder="Must match backend OVERRIDE_SIGNING_SECRET"
-            autoComplete="off"
-          />
-        </label>
-        <label>
-          Backend client token {settings.backendClientTokenConfigured ? "(saved)" : ""}
-          <input
-            type="password"
-            value={clientToken}
-            onChange={(e) => setClientToken(e.target.value)}
-            placeholder="Must match backend CLIENT_API_TOKEN"
-            autoComplete="off"
-          />
-        </label>
-        <p className="muted">Credential storage: {settings.credentialStorage}.</p>
-        <div className="actions">
-          <button className="primary">Save</button>
-          <button type="button" disabled={testing} onClick={testConnection}>
-            {testing ? "Testing…" : "Test backend connection"}
-          </button>
-        </div>
-        <p className="muted">
-          Save first, then test. The test checks the URL, the client token and that the signing
-          secret matches — a mismatched secret would otherwise only show up while you are locked
-          out waiting for an approval.
-        </p>
-      </form>
-
-      <form className="stack card" onSubmit={addContact}>
-        <h2>Accountability contacts</h2>
-        <label>
-          Name
-          <input value={name} onChange={(e) => setName(e.target.value)} required />
-        </label>
-        <label>
-          Phone (E.164)
-          <input
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="+15551234567"
-            required
-          />
-        </label>
-        <button className="primary">Add contact</button>
-        <ul>
-          {contacts.map((c) => (
-            <li key={c.id} className="row">
-              <span>
-                {c.name} · {c.phone}
-              </span>
-              <button type="button" onClick={() => removeContact(c.id, c.name)}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      </form>
-
-      <div className="card stack">
-        <h2>Protected tools</h2>
-        <p className="muted">
-          All listed coding agents are locked while a commitment is active. Add custom
-          executables if needed.
-        </p>
-        <ul>
-          {tools.map((t) => (
-            <li key={t.id} className="row">
-              <span>
-                {t.name} · {t.processNames.join(", ")}
-              </span>
-              {t.custom && (
-                <button type="button" onClick={() => api.removeTool(t.id).then(load)}>
-                  Remove
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-        <form className="stack" onSubmit={addTool}>
-          <label>
-            Custom tool name
-            <input value={toolName} onChange={(e) => setToolName(e.target.value)} />
-          </label>
-          <label>
-            Process name (for example notepad.exe)
-            <input value={processName} onChange={(e) => setProcessName(e.target.value)} />
-          </label>
-          <button className="primary">Add executable</button>
-        </form>
+    <section className="grid gap-6">
+      <div>
+        <h1 className="text-3xl font-medium tracking-tight">Settings</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Change how you unlock, and what you entered during setup.</p>
       </div>
-
-      <div className="card stack">
-        <h2>Background enforcer</h2>
-        <p className="muted">
-          The lock lives in a background process. Closing this window does not unlock coding
-          tools. Uninstall is allowed only when nothing is locked.
-        </p>
-        <div className="actions">
-          <button
-            className="primary"
-            type="button"
-            onClick={() =>
-              api
-                .installEnforcer()
-                .then((path) => setNotice(`Enforcer installed: ${path}`))
-                .catch((err) => setError(String(err)))
-            }
-          >
-            Install login persistence
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              api
-                .uninstallPersistence()
-                .then(() => setNotice("Login item removed."))
-                .catch((err) => setError(String(err)))
-            }
-          >
-            Remove login item
-          </button>
-        </div>
-      </div>
-
-      {templates.length > 0 && (
-        <div className="card stack">
-          <h2>Recurring rules</h2>
-          {templates.map((row) => (
-            <div key={row.id} className="row">
-              <span>
-                {row.task} · {row.recurrence}
-              </span>
-              <button type="button" onClick={() => api.endRule(row.id).then(load)}>
-                End rule
-              </button>
-            </div>
-          ))}
-        </div>
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertTitle>Refresh failed</AlertTitle>
+          <AlertDescription>{loadError}</AlertDescription>
+        </Alert>
       )}
+      {error && (
+        <Alert variant="destructive">
+          <AlertTitle>Could not save</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {notice && (
+        <Alert>
+          <AlertTitle>Saved</AlertTitle>
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      )}
+
+      <Tabs defaultValue="you">
+        <TabsList variant="line" className="w-full justify-start">
+          <TabsTrigger value="you">You</TabsTrigger>
+          <TabsTrigger value="service">Texts{isAccountable(settings) ? " & website" : ""}</TabsTrigger>
+          <TabsTrigger value="contacts">People</TabsTrigger>
+          <TabsTrigger value="tools">Blocked apps</TabsTrigger>
+          <TabsTrigger value="enforcer">Stay locked</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="you" className="mt-4">
+          <form className="grid max-w-xl gap-4" onSubmit={saveSettings}>
+            <Field id="display-name" label="Your name" hint="Shown in the text when you finish.">
+              <Input
+                id="display-name"
+                className="h-10"
+                value={settings.displayName}
+                onChange={(e) => setSettings({ ...settings, displayName: e.target.value })}
+              />
+            </Field>
+            <Button size="lg">Save name</Button>
+          </form>
+          <div className="mt-8 grid max-w-xl gap-3">
+            <p className="text-sm font-medium">If you give up</p>
+            <button
+              type="button"
+              onClick={() => {
+                if (settings.lockMode !== "honor") setPendingHonor(true);
+              }}
+              className={cn(
+                "rounded-lg border px-5 py-4 text-left",
+                settings.lockMode === "honor"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border hover:bg-muted/40",
+              )}
+            >
+              <p className="font-medium">I can give up without a reply</p>
+              <p
+                className={cn(
+                  "mt-1 text-sm leading-relaxed",
+                  settings.lockMode === "honor" ? "text-primary-foreground/80" : "text-muted-foreground",
+                )}
+              >
+                They still get a text when you finish, and if you give up. They do not have to reply.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (settings.lockMode !== "accountable") void saveLockMode("accountable");
+              }}
+              className={cn(
+                "rounded-lg border px-5 py-4 text-left",
+                settings.lockMode === "accountable"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border hover:bg-muted/40",
+              )}
+            >
+              <p className="font-medium">They have to reply yes if I give up</p>
+              <p
+                className={cn(
+                  "mt-1 text-sm leading-relaxed",
+                  settings.lockMode === "accountable"
+                    ? "text-primary-foreground/80"
+                    : "text-muted-foreground",
+                )}
+              >
+                They still get a text when you finish. If you don’t, they have to text yes.
+              </p>
+            </button>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="service" className="mt-4">
+          <form className="grid max-w-xl gap-4" onSubmit={saveSettings}>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Every finished task texts your person through Sendblue.
+              {isAccountable(settings)
+                ? " If you give up, their yes/no is stored on a website you don’t control."
+                : " If you give up, they still get the override text, then you unlock — they do not have to reply."}
+            </p>
+            {isAccountable(settings) && (
+              <Field
+                id="backend-url"
+                label="Yes/no website address"
+                hint="The public https:// link from Railway. Not this computer."
+              >
+                <Input
+                  id="backend-url"
+                  className="h-10"
+                  value={settings.backendUrl}
+                  onChange={(e) => setSettings({ ...settings, backendUrl: e.target.value })}
+                />
+              </Field>
+            )}
+            <Field id="from-number" label="Number texts come from" hint="Your Sendblue number, like +1 555 123 4567">
+              <Input
+                id="from-number"
+                className="h-10"
+                value={settings.sendblueFromNumber}
+                onChange={(e) => setSettings({ ...settings, sendblueFromNumber: e.target.value })}
+                placeholder="+1 555 123 4567"
+              />
+            </Field>
+            <Field
+              id="api-key"
+              label="Sendblue key"
+              hint={settings.sendblueConfigured ? "Already saved. Leave blank to keep it." : undefined}
+            >
+              <Input
+                id="api-key"
+                className="h-10"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+            <Field id="api-secret" label="Sendblue password">
+              <Input
+                id="api-secret"
+                className="h-10"
+                type="password"
+                value={apiSecret}
+                onChange={(e) => setApiSecret(e.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+            {isAccountable(settings) && (
+              <>
+                <Field
+                  id="signing"
+                  label="Approval password"
+                  hint={
+                    settings.overrideSigningSecretConfigured
+                      ? "Already saved. Leave blank to keep it."
+                      : "Same value as OVERRIDE_SIGNING_SECRET on Railway."
+                  }
+                >
+                  <Input
+                    id="signing"
+                    className="h-10"
+                    type="password"
+                    value={signing}
+                    onChange={(e) => setSigning(e.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  id="client-token"
+                  label="App password"
+                  hint={
+                    settings.backendClientTokenConfigured
+                      ? "Already saved. Leave blank to keep it."
+                      : "Same value as CLIENT_API_TOKEN on Railway."
+                  }
+                >
+                  <Input
+                    id="client-token"
+                    className="h-10"
+                    type="password"
+                    value={clientToken}
+                    onChange={(e) => setClientToken(e.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+              </>
+            )}
+            <p className="text-sm text-muted-foreground">Saved in {settings.credentialStorage}.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="lg" className="h-11">
+                Save
+              </Button>
+              {isAccountable(settings) && (
+                <Button type="button" size="lg" className="h-11" variant="outline" disabled={testing} onClick={testConnection}>
+                  {testing ? "Checking…" : "Check that it works"}
+                </Button>
+              )}
+            </div>
+          </form>
+        </TabsContent>
+
+        <TabsContent value="contacts" className="mt-4 grid max-w-xl gap-4">
+          <p className="text-sm text-muted-foreground">
+            They get a text whenever you finish a task.
+          </p>
+          <form className="grid gap-4" onSubmit={addContact}>
+            <Field id="contact-name" label="Name">
+              <Input id="contact-name" className="h-10" value={name} onChange={(e) => setName(e.target.value)} required />
+            </Field>
+            <Field id="contact-phone" label="Phone" hint="Any common format.">
+              <Input
+                id="contact-phone"
+                className="h-10 font-mono"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+1 555 555 0123"
+                required
+              />
+            </Field>
+            <Button size="lg">Add contact</Button>
+          </form>
+          <ul>
+            {contacts.map((c) => (
+              <li key={c.id} className="flex items-center justify-between gap-3 border-b border-border py-3">
+                <span>
+                  {c.name} <span className="font-mono text-sm text-muted-foreground">{c.phone}</span>
+                </span>
+                <Button type="button" variant="outline" onClick={() => setPendingDelete(c)}>
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </TabsContent>
+
+        <TabsContent value="tools" className="mt-4 grid max-w-xl gap-4">
+          <p className="text-sm text-muted-foreground">
+            Listed agents are killed while a commitment is active. Add a harmless executable to test.
+          </p>
+          <ul>
+            {tools.map((t) => (
+              <li key={t.id} className="flex items-center justify-between gap-3 border-b border-border py-3">
+                <span>
+                  {t.name}{" "}
+                  <span className="font-mono text-sm text-muted-foreground">{t.processNames.join(", ")}</span>
+                </span>
+                {t.custom && (
+                  <Button type="button" variant="outline" onClick={() => api.removeTool(t.id).then(load)}>
+                    Remove
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <form className="grid gap-4" onSubmit={addTool}>
+            <Field id="tool-name" label="Custom tool name">
+              <Input id="tool-name" className="h-10" value={toolName} onChange={(e) => setToolName(e.target.value)} />
+            </Field>
+            <Field id="process-name" label="Process name" hint="Example: notepad.exe">
+              <Input
+                id="process-name"
+                className="h-10 font-mono"
+                value={processName}
+                onChange={(e) => setProcessName(e.target.value)}
+              />
+            </Field>
+            <Button size="lg">Add executable</Button>
+          </form>
+          {templates.length > 0 && (
+            <div className="grid gap-2">
+              <h2 className="text-base font-medium">Recurring rules</h2>
+              {templates.map((row) => (
+                <div key={row.id} className="flex items-center justify-between gap-3 border-b border-border py-3">
+                  <span>
+                    {row.task} · {row.recurrence}
+                  </span>
+                  <Button type="button" variant="outline" onClick={() => api.endRule(row.id).then(load)}>
+                    End rule
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="enforcer" className="mt-4 grid max-w-xl gap-4">
+          <p className="text-sm text-muted-foreground">
+            The lock lives in a background process. Uninstall is allowed only while nothing is locked.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="lg"
+              type="button"
+              onClick={() =>
+                api
+                  .installEnforcer()
+                  .then((path) => setNotice(`Background lock installed: ${path}`))
+                  .catch((err) => setError(formatError(err)))
+              }
+            >
+              Install login persistence
+            </Button>
+            <Button
+              size="lg"
+              type="button"
+              variant="outline"
+              onClick={() =>
+                api
+                  .uninstallPersistence()
+                  .then(() => setNotice("Login item removed."))
+                  .catch((err) => setError(formatError(err)))
+              }
+            >
+              Remove login item
+            </Button>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      <AlertDialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {pendingDelete?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Contacts still named on an open commitment cannot be removed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep contact</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmRemoveContact}>Remove</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={pendingHonor} onOpenChange={(open) => !open && setPendingHonor(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Give up without a reply?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Finishing a task still texts them. If you give up, they still get the override text,
+              then you unlock without their yes.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it hard</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void saveLockMode("honor")}>
+              I can give up without a reply
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

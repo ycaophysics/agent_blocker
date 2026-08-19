@@ -1,11 +1,15 @@
 # You Shall Not Code
 
-A desktop commitment gate. Coding agents stay locked until you either:
+A desktop commitment gate. You write a task; coding tools stay locked until it is done.
 
-1. Do the hard task and publicly declare it over Sendblue, or
-2. Admit you did not do it and ask another human for an override.
+When you finish, the app always texts the person you named. Tools unlock after that text is accepted.
 
-There is no Skip, Snooze, Cancel, or local Disable.
+If you give up instead, you choose:
+
+1. **I can give up without a reply** — unlock from this computer. They still got (or will get) the completion texts; they do not have to text yes.
+2. **They have to reply yes if I give up** — no unlock button on this computer. Their yes is recorded on a website you do not control.
+
+Existing installs that already had texts plus the yes/no website stay on the hard give-up path until you switch.
 
 The app never invents tasks. You create them.
 
@@ -25,10 +29,9 @@ Closing the GUI does not unlock tools. The background enforcer keeps watching pr
 
 ## Install it without a terminal
 
-If you just want to use the app rather than develop it, see
-**[docs/DEPLOY.md](docs/DEPLOY.md)**: host the approval service once from a web
-dashboard, tag a release so GitHub builds the Windows and macOS installers, and
-enter everything else in Settings.
+If you want giving-up to require their yes (rather than unlocking yourself), see
+**[docs/DEPLOY.md](docs/DEPLOY.md)** for hosting the yes/no website. Everyone still sets up texts
+in the app. Tag a release so GitHub builds the Windows and macOS installers.
 
 The rest of this file is for working on the code.
 
@@ -68,7 +71,7 @@ npm install
 npm run tauri dev
 ```
 
-The desktop app will try to spawn `ysnc-enforcer`. In Settings, click **Install login persistence** so the lock survives reboot.
+The desktop app will try to spawn `ysnc-enforcer`. On first launch, **Setup** asks you to install the background lock so it survives reboot.
 
 ## Run locally (macOS)
 
@@ -85,14 +88,17 @@ The enforcer installs a LaunchAgent at `~/Library/LaunchAgents/com.youshallnotco
 
 ## First-run setup
 
-In **Settings**:
+Open the app. **Setup** always asks for you, a person, texts, and the background lock.
 
-1. Your name (used in accountability messages)
-2. Sendblue API key id, secret, and from-number (E.164)
-3. Override signing secret — must match `OVERRIDE_SIGNING_SECRET` in `backend/.env`
-4. Backend client token — must match `CLIENT_API_TOKEN` in `backend/.env`
-5. Add an accountability contact with their phone number
-6. Install the background enforcer
+When you finish a task, that person gets a text. Every time.
+
+Then it asks what happens if you give up:
+
+**I can give up without a reply** — those four steps. No website.
+
+**They have to reply yes if I give up** — the same four, plus the public yes/no website URL and the two passwords from your host.
+
+Hosting steps for that extra website are in **[docs/DEPLOY.md](docs/DEPLOY.md)**. Settings is for later edits, including switching the give-up rule.
 
 Credentials go to the OS keychain (Windows Credential Manager / macOS Keychain). Where no keychain
 is available, or when `YSNC_DATA_DIR` is set for a self-contained install, they are files in the app
@@ -105,14 +111,16 @@ rather than claiming the keychain unconditionally. Nothing is hard-coded.
 2. Coding agents (Codex, Claude Code, Cursor, Windsurf, Gemini CLI, Aider, plus any custom executable) are blocked
 3. Try launching one → notification: **CODING LOCKED / Complete first: …**
 4. Do the task outside the app
-5. Press **I completed it**
-6. Sendblue sends the completion message
+5. Press **I finished**
+6. Sendblue sends the completion message — this happens in both modes
 7. On Sendblue success, tools unlock immediately
 
-Override path:
+If you chose **I can give up without a reply**, **I didn’t — unlock myself** still texts them the override notice, then unlocks. They do not have to reply.
+
+If you chose **They have to reply yes if I give up**:
 
 1. Press **Request override** and give a reason
-2. Accountability person receives the request and replies `APPROVE ABC123` or `DENY ABC123`
+2. That person receives the request and replies `APPROVE ABC123` or `DENY ABC123`
 3. Tools stay locked until the backend records a signed approval
 4. The local app cannot approve an override
 
@@ -155,9 +163,7 @@ belongs to and which commitments were holding the lock, so:
   its signature,
 - an unreadable `lock.json` counts as locked.
 
-A detected tamper writes `tamper.json` and keeps everything locked across restarts. Clearing it
-needs the same external approval as any override — Today shows a panel to ask a contact — and your
-accountability contact is texted once when it happens.
+A detected tamper writes `tamper.json` and keeps everything locked across restarts. In **someone else** mode, clearing it needs the same external approval as any override — Today shows a panel to ask a contact — and your person is texted once when it happens. In **I’ll unlock myself** mode, Home has a button to clear it here.
 
 Wiping the whole app data folder is uninstall, and uninstall stays easy on purpose.
 
@@ -186,6 +192,16 @@ This is not malware-style persistence.
 ## Messaging
 
 Sendblue only. The provider is behind a small `MessagingProvider` trait / protocol so another vendor could be added later. Twilio is not integrated.
+
+## gstack
+
+AI-assisted work in this repo uses [gstack](https://github.com/garrytan/gstack), vendored as a git submodule at `gstack/`. After clone:
+
+```bash
+git submodule update --init --depth 1 gstack
+```
+
+Cursor wrappers live in `.cursor/skills/`. Slash commands such as `/design-review` load `gstack/<skill>/SKILL.md`.
 
 ## Product rule
 

@@ -4,6 +4,7 @@ import type {
   AuditEvent,
   Commitment,
   Contact,
+  LockMode,
   NewCommitmentInput,
   ProtectedTool,
   TodaySnapshot,
@@ -38,6 +39,7 @@ export const api = {
     sendblueApiSecret?: string;
     overrideSigningSecret?: string;
     backendClientToken?: string;
+    lockMode?: LockMode;
   }) => invoke<AppSettings>("save_settings", { input }),
   tools: () => invoke<ProtectedTool[]>("list_tools"),
   addTool: (name: string, processName: string) =>
@@ -51,4 +53,5 @@ export const api = {
   testBackendConnection: () => invoke<string>("test_backend_connection"),
   requestTamperOverride: (contactId: string, reason: string) =>
     invoke<string>("request_tamper_override", { contactId, reason }),
+  clearTamper: () => invoke<void>("clear_tamper"),
 };

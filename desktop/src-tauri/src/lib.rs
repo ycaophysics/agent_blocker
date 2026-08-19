@@ -1,5 +1,7 @@
 use serde::Deserialize;
-use ysnc_core::actions::{apply_decision, complete_commitment, request_override};
+use ysnc_core::actions::{
+    apply_decision, clear_tamper_locally, complete_commitment, request_override,
+};
 use ysnc_core::db::Store;
 use ysnc_core::model::{
     new_id, AppSettings, AuditEvent, Commitment, Contact, MatchKind, NewCommitment, ProtectedTool,
@@ -141,6 +143,7 @@ struct SettingsInput {
     sendblue_api_secret: Option<String>,
     override_signing_secret: Option<String>,
     backend_client_token: Option<String>,
+    lock_mode: Option<String>,
 }
 
 #[tauri::command(async)]
@@ -155,6 +158,11 @@ fn save_settings(input: SettingsInput) -> Result<AppSettings, String> {
     store
         .set_setting("sendblue_from_number", input.sendblue_from_number.trim())
         .map_err(map_err)?;
+    if let Some(mode) = input.lock_mode {
+        if ysnc_core::model::LockMode::parse(mode.trim()).is_some() {
+            store.set_setting("lock_mode", mode.trim()).map_err(map_err)?;
+        }
+    }
     if let Some(key) = input.sendblue_api_key_id {
         if !key.trim().is_empty() {
             ysnc_core::credentials::set_secret(ysnc_core::credentials::SENDBLUE_KEY_ID, key.trim())
@@ -246,9 +254,12 @@ fn uninstall_persistence() -> Result<(), String> {
         );
     }
     if ysnc_core::tamper::is_active() {
-        return Err(
-            "A tamper lock is active. Ask your accountability contact to clear it first.".into(),
-        );
+        let message = if store.lock_mode() == ysnc_core::model::LockMode::Honor {
+            "A tamper lock is active. Clear it from Home first."
+        } else {
+            "A tamper lock is active. Ask your person to approve clearing it first."
+        };
+        return Err(message.into());
     }
     ysnc_core::startup::uninstall_login_item().map_err(map_err)
 }
@@ -276,12 +287,18 @@ fn list_templates() -> Result<Vec<Commitment>, String> {
     open_store()?.list_templates().map_err(map_err)
 }
 
-/// Ask an accountability contact to clear a tamper lock. There is deliberately
-/// no local command that clears it.
+/// Ask an accountability contact to clear a tamper lock. Honor mode can clear
+/// it locally via `clear_tamper` instead.
 #[tauri::command(async)]
 fn request_tamper_override(contact_id: String, reason: String) -> Result<String, String> {
     let store = open_store()?;
     ysnc_core::actions::request_tamper_override(&store, &contact_id, &reason).map_err(map_err)
+}
+
+#[tauri::command(async)]
+fn clear_tamper() -> Result<(), String> {
+    let store = open_store()?;
+    clear_tamper_locally(&store).map_err(map_err)
 }
 
 /// Reports every way the backend setup can be wrong, before you need it to work.
@@ -328,6 +345,7 @@ pub fn run() {
             end_recurring_rule,
             list_templates,
             request_tamper_override,
+            clear_tamper,
             contact_blocking_tasks,
             test_backend_connection
         ])

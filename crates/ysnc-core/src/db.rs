@@ -268,7 +268,39 @@ impl Store {
             } else {
                 "OS keychain".to_string()
             },
+            lock_mode: self.lock_mode(),
+            lock_mode_chosen: self.lock_mode_chosen(),
         })
+    }
+
+    pub fn lock_mode(&self) -> crate::model::LockMode {
+        match self.setting("lock_mode").unwrap_or_default().as_str() {
+            "accountable" => crate::model::LockMode::Accountable,
+            "honor" => crate::model::LockMode::Honor,
+            _ if self.legacy_accountable() => crate::model::LockMode::Accountable,
+            _ => crate::model::LockMode::Honor,
+        }
+    }
+
+    pub fn lock_mode_chosen(&self) -> bool {
+        matches!(
+            self.setting("lock_mode").unwrap_or_default().as_str(),
+            "honor" | "accountable"
+        ) || self.legacy_accountable()
+    }
+
+    /// Installs from before lock modes existed, that already wired texts + the
+    /// yes/no website, stay on the hard path so they are not silently weakened.
+    fn legacy_accountable(&self) -> bool {
+        credentials::has_secret(credentials::SENDBLUE_KEY_ID)
+            && credentials::has_secret(credentials::SENDBLUE_SECRET)
+            && credentials::has_secret(credentials::OVERRIDE_SIGNING_SECRET)
+            && credentials::has_secret(credentials::BACKEND_CLIENT_TOKEN)
+            && !self
+                .setting("sendblue_from_number")
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
     }
 
     pub fn upsert_tool(&self, tool: &ProtectedTool) -> Result<()> {
@@ -672,10 +704,16 @@ impl Store {
         if input.task.trim().is_empty() {
             return Err(Error::msg("Task is required. The app will not invent one."));
         }
-        if input.contact_id.trim().is_empty() {
-            return Err(Error::msg("Accountability contact is required."));
+        if !self.lock_mode_chosen() {
+            return Err(Error::msg(
+                "In Setup, choose whether giving up needs a reply.",
+            ));
         }
-        let _ = self.get_contact(&input.contact_id)?;
+        if input.contact_id.trim().is_empty() {
+            return Err(Error::msg("Pick who gets a text when you finish."));
+        } else {
+            let _ = self.get_contact(&input.contact_id)?;
+        }
         let now = chrono::Local::now();
         if input.recurrence != Recurrence::None {
             let template = Commitment {
@@ -1103,6 +1141,7 @@ mod tests {
         let env = TestEnv::new();
         let store = env.open();
         contact(&store);
+        crate::testutil::choose_honor(&store);
         let created = store
             .create_from_input(NewCommitment {
                 task: "Gym".into(),
@@ -1133,5 +1172,39 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn a_fresh_install_has_not_chosen_a_lock_mode() {
+        let env = TestEnv::new();
+        let store = env.open();
+        let settings = store.app_settings().unwrap();
+        assert_eq!(settings.lock_mode, crate::model::LockMode::Honor);
+        assert!(!settings.lock_mode_chosen);
+        let err = store
+            .create_from_input(NewCommitment {
+                task: "Gym".into(),
+                description: String::new(),
+                deadline: None,
+                contact_id: String::new(),
+                evidence_kind: EvidenceKind::None,
+                evidence_value: None,
+                recurrence: Recurrence::None,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("giving up needs a reply"));
+    }
+
+    #[test]
+    fn a_fully_wired_install_stays_accountable() {
+        let env = TestEnv::new();
+        let store = env.open();
+        crate::credentials::set_secret(crate::credentials::SENDBLUE_KEY_ID, "key").unwrap();
+        crate::credentials::set_secret(crate::credentials::SENDBLUE_SECRET, "secret").unwrap();
+        crate::credentials::set_secret(crate::credentials::OVERRIDE_SIGNING_SECRET, "sign").unwrap();
+        crate::credentials::set_secret(crate::credentials::BACKEND_CLIENT_TOKEN, "token").unwrap();
+        store.set_setting("sendblue_from_number", "+15555550123").unwrap();
+        assert_eq!(store.lock_mode(), crate::model::LockMode::Accountable);
+        assert!(store.lock_mode_chosen());
     }
 }

@@ -53,7 +53,16 @@ pub fn contact(store: &Store) {
         .unwrap();
 }
 
+/// Tests that create a task have already picked a mode. Production still
+/// requires Setup to choose first.
+pub fn choose_honor(store: &Store) {
+    store.set_setting("lock_mode", "honor").unwrap();
+}
+
 pub fn commitment(store: &Store) -> crate::model::Commitment {
+    if store.setting("lock_mode").unwrap_or_default().is_empty() {
+        choose_honor(store);
+    }
     store
         .create_from_input(NewCommitment {
             task: "Send 5 cold emails".into(),

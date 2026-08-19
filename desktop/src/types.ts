@@ -9,6 +9,7 @@ export type CommitmentState =
 
 export type Recurrence = "none" | "weekday" | "morning";
 export type EvidenceKind = "none" | "screenshot" | "note" | "url" | "file" | "numeric";
+export type LockMode = "honor" | "accountable";
 
 export interface Commitment {
   id: string;
@@ -52,6 +53,8 @@ export interface AppSettings {
   overrideSigningSecretConfigured: boolean;
   backendClientTokenConfigured: boolean;
   credentialStorage: string;
+  lockMode: LockMode;
+  lockModeChosen: boolean;
 }
 
 export interface TamperRecord {

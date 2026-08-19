@@ -98,9 +98,16 @@ pub fn completion_body(
     body
 }
 
+pub fn override_notice_body(display_name: &str, task: &str, reason: &str) -> String {
+    format!(
+        "{display_name} is requesting an OVERRIDE.\n\nCommitment:\n“{task}”\n\n{display_name} has NOT marked this task complete.\n\nReason:\n{reason}"
+    )
+}
+
 pub fn override_request_body(display_name: &str, task: &str, reason: &str, code: &str) -> String {
     format!(
-        "{display_name} is requesting an OVERRIDE.\n\nCommitment:\n“{task}”\n\n{display_name} has NOT marked this task complete.\n\nReason:\n{reason}\n\nReply:\nAPPROVE {code}\nor\nDENY {code}"
+        "{}\n\nReply:\nAPPROVE {code}\nor\nDENY {code}",
+        override_notice_body(display_name, task, reason)
     )
 }
 
@@ -157,4 +164,20 @@ pub fn load_sendblue() -> Result<SendblueProvider> {
         api_key_id,
         api_secret,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_give_up_notice_is_the_override_text_without_asking_for_a_reply() {
+        let notice = override_notice_body("Alex", "Send 5 emails", "ran out of day");
+        assert!(notice.contains("has NOT marked this task complete"));
+        assert!(notice.contains("ran out of day"));
+        assert!(!notice.contains("APPROVE"));
+        let request = override_request_body("Alex", "Send 5 emails", "ran out of day", "ABC123");
+        assert!(request.starts_with(&notice));
+        assert!(request.contains("APPROVE ABC123"));
+    }
 }

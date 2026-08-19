@@ -1,11 +1,13 @@
 # Setup without a terminal
 
-Two pieces: an app you install, and a small approval service you host once.
+If you chose **I can give up without a reply**, skip the website parts of this file. You still need Sendblue and a person, because finishing a task always texts them.
 
-The service is separate on purpose. Whoever controls it can sign override
+This file’s website steps are only for **they have to reply yes if I give up**: an app you install, plus a small yes/no website you host once.
+
+The website is separate on purpose. Whoever controls it can sign override
 approvals, so running it on the machine you are trying to lock means you can
-approve your own excuses. Hosting it elsewhere is what makes "only another human
-can let me out" true rather than aspirational.
+approve your own excuses. Hosting it elsewhere is what makes that mode true
+rather than aspirational.
 
 ---
 
@@ -106,26 +108,24 @@ use.
 
 ---
 
-## Part 3 — Fill in Settings
+## Part 3 — Fill in Setup
 
-Open the app → **Settings**:
+Open the app. Pick **They have to reply yes if I give up**, then fill in:
 
-| Field | Value |
+| Step | Value |
 |---|---|
-| Your name | Appears in the accountability texts |
-| Backend URL | `https://<your-domain>` from Part 1 |
+| Your name | Appears in the texts |
+| Yes/no website address | `https://<your-domain>` from Part 1 |
+| Approval password | Same as `OVERRIDE_SIGNING_SECRET` |
+| App password | Same as `CLIENT_API_TOKEN` |
 | Sendblue API key id / secret | From Sendblue |
 | Sendblue from-number | E.164, e.g. `+15551234567` |
-| Override signing secret | Same as `OVERRIDE_SIGNING_SECRET` |
-| Backend client token | Same as `CLIENT_API_TOKEN` |
+| Your person | Someone who can reply APPROVE / DENY |
+| Background lock | Install login persistence |
 
-Click **Save**, then **Test backend connection**. It checks the URL, that the
-service is configured, that the token is accepted, and that the signing secret
-matches — that last one otherwise fails silently and you would only find out
-while locked out, waiting for an approval the app then rejects.
+Each secret field has a **Where do I get this?** expander. After first run, **Settings** holds the same values in tabs.
 
-Then add an accountability contact and click **Install login persistence** so the
-lock survives a reboot.
+Click **Save and test connection** on the approval-service step. It checks the URL, that the service is configured, that the token is accepted, and that the signing secret matches — that last one otherwise fails silently and you would only find out while locked out, waiting for an approval the app then rejects.
 
 ---
 
@@ -134,7 +134,7 @@ lock survives a reboot.
 The app kills coding agents. Before pointing it at real ones, test with something
 harmless:
 
-1. **Settings → Protected tools** → add `Test` / `notepad.exe` (Windows) or
+1. **Settings → Tools** → add `Test` / `notepad.exe` (Windows) or
    `TextEdit` (macOS)
 2. **New Commitment** → *Test the lock* → pick your contact → Create
 3. Open Notepad. It closes within a second and you get a **CODING LOCKED**

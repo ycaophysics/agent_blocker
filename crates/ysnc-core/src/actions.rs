@@ -6,7 +6,8 @@ use crate::db::Store;
 use crate::error::{Error, Result};
 use crate::integrity;
 use crate::messaging::{
-    self, completion_body, override_request_body, tamper_override_request_body, MessagingProvider,
+    self, completion_body, override_notice_body, override_request_body, tamper_override_request_body,
+    MessagingProvider,
 };
 use crate::model::{Commitment, CommitmentState, OverrideDecision};
 use crate::phones;
@@ -168,10 +169,11 @@ pub fn complete_commitment(
     ) {
         return Err(Error::msg("This commitment is already closed"));
     }
-    let display_name = require_display_name(store)?;
     if let Some(evidence) = evidence_value {
         row.evidence_value = Some(evidence);
     }
+
+    let display_name = require_display_name(store)?;
     row.state = CommitmentState::CompletionSubmitted;
     row.integrity = integrity::sign_commitment(store.integrity_key(), &row);
     store.write_commitment(&row)?;
@@ -234,6 +236,11 @@ pub fn request_override(store: &Store, id: &str, reason: &str) -> Result<Commitm
     ) {
         return Err(Error::msg("This commitment is already closed"));
     }
+
+    if store.lock_mode() == crate::model::LockMode::Honor {
+        return self_unlock_after_notice(store, row, reason.trim());
+    }
+
     let display_name = require_display_name(store)?;
     let code = row
         .override_code
@@ -286,8 +293,53 @@ pub fn request_override(store: &Store, id: &str, reason: &str) -> Result<Commitm
     Ok(row)
 }
 
-/// Asks the accountability contact to clear a tamper lock. Same rule as any
-/// override: the decision is theirs, and there is no local button for it.
+/// Honor mode: the designated person still gets the override notice. Tools
+/// unlock after that text is accepted. Nobody has to reply.
+fn self_unlock_after_notice(
+    store: &Store,
+    mut row: Commitment,
+    reason: &str,
+) -> Result<Commitment> {
+    let display_name = require_display_name(store)?;
+    row.override_reason = Some(reason.to_string());
+    row.integrity = integrity::sign_commitment(store.integrity_key(), &row);
+    store.write_commitment(&row)?;
+    store.audit(Some(&row.id), "self_unlock_notice", reason)?;
+
+    let body = override_notice_body(&display_name, &row.task, reason);
+    let delivery = send_to_all(
+        store,
+        &row.id,
+        PURPOSE_OVERRIDE,
+        &row.contact_id,
+        &body,
+        None,
+    )?;
+    if delivery.delivered == 0 {
+        let err = delivery
+            .first_error
+            .unwrap_or_else(|| Error::Delivery("Sendblue did not accept the message".into()));
+        store.evaluate_lock()?;
+        return Err(err);
+    }
+
+    let stamp = chrono::Local::now();
+    row.state = CommitmentState::OverrideApproved;
+    row.override_approver = Some("self".into());
+    row.override_decided_at = Some(stamp.to_rfc3339());
+    row.completed_at = Some(stamp.to_rfc3339());
+    row.sendblue_delivery_status = Some(delivery.summary_status());
+    row.sendblue_message_handle = Some(delivery.message_handle.clone());
+    row.integrity = integrity::sign_commitment(store.integrity_key(), &row);
+    store.write_commitment(&row)?;
+    store.audit(Some(&row.id), "self_unlocked", "honor")?;
+    store.evaluate_lock()?;
+    Ok(row)
+}
+
+/// Asks the accountability contact to clear a tamper lock. In accountable
+/// mode the decision is theirs: there is no local button. Honor mode can
+/// clear it on this computer — you can already unlock yourself.
 pub fn request_tamper_override(store: &Store, contact_id: &str, reason: &str) -> Result<String> {
     if reason.trim().is_empty() {
         return Err(Error::msg(
@@ -312,6 +364,25 @@ pub fn request_tamper_override(store: &Store, contact_id: &str, reason: &str) ->
     }
     store.audit(None, "tamper_override_requested", &record.id)?;
     Ok(record.id)
+}
+
+/// Honor mode only. Accountable mode still requires an external yes.
+pub fn clear_tamper_locally(store: &Store) -> Result<()> {
+    if store.lock_mode() != crate::model::LockMode::Honor {
+        return Err(Error::msg(
+            "Someone else has to approve this. Switch to self-unlock in Setup if you want to clear it here.",
+        ));
+    }
+    if !tamper::is_active() {
+        return Err(Error::msg("There is no tamper lock to clear."));
+    }
+    tamper::clear()?;
+    store.set_setting(backend::TAMPER_OVERRIDE_ID, "")?;
+    store.set_setting(backend::TAMPER_OVERRIDE_CONTACT, "")?;
+    store.set_setting("tamper_override_code", "")?;
+    store.audit(None, "tamper_cleared_locally", "honor")?;
+    store.evaluate_lock()?;
+    Ok(())
 }
 
 fn verify_decision_signature(store: &Store, decision: &OverrideDecision) -> Result<()> {
@@ -601,5 +672,98 @@ mod tests {
         ));
         assert!(!tamper::is_active());
         assert!(!store.evaluate_lock().unwrap().locked());
+    }
+
+    #[test]
+    fn honor_mode_complete_still_requires_the_text() {
+        let env = TestEnv::new();
+        let store = env.open();
+        store.set_setting("lock_mode", "honor").unwrap();
+        store.set_setting("display_name", "Alex").unwrap();
+        contact(&store);
+        let row = commitment(&store);
+        assert!(store.evaluate_lock().unwrap().locked());
+        let err = complete_commitment(&store, &row.id, None).unwrap_err();
+        assert!(
+            err.to_string().contains("Sendblue") || err.to_string().contains("from-number"),
+            "unexpected error: {err}"
+        );
+        assert!(store.evaluate_lock().unwrap().locked());
+        assert_ne!(
+            store.get_commitment(&row.id).unwrap().state,
+            CommitmentState::Completed
+        );
+    }
+
+    #[test]
+    fn honor_mode_give_up_still_requires_the_text() {
+        let env = TestEnv::new();
+        let store = env.open();
+        store.set_setting("lock_mode", "honor").unwrap();
+        store.set_setting("display_name", "Alex").unwrap();
+        contact(&store);
+        let row = commitment(&store);
+        let err = request_override(&store, &row.id, "tired").unwrap_err();
+        assert!(
+            err.to_string().contains("Sendblue") || err.to_string().contains("from-number"),
+            "unexpected error: {err}"
+        );
+        assert!(store.evaluate_lock().unwrap().locked());
+        assert_ne!(
+            store.get_commitment(&row.id).unwrap().state,
+            CommitmentState::OverrideApproved
+        );
+    }
+
+    #[test]
+    fn honor_mode_give_up_requires_a_reason() {
+        let env = TestEnv::new();
+        let store = env.open();
+        store.set_setting("lock_mode", "honor").unwrap();
+        contact(&store);
+        let row = commitment(&store);
+        let err = request_override(&store, &row.id, "  ").unwrap_err();
+        assert!(err.to_string().contains("reason"));
+        assert!(store.evaluate_lock().unwrap().locked());
+    }
+
+    #[test]
+    fn every_mode_refuses_a_missing_contact() {
+        let env = TestEnv::new();
+        let store = env.open();
+        store.set_setting("lock_mode", "honor").unwrap();
+        let err = store
+            .create_from_input(crate::model::NewCommitment {
+                task: "Gym".into(),
+                description: String::new(),
+                deadline: None,
+                contact_id: String::new(),
+                evidence_kind: crate::model::EvidenceKind::None,
+                evidence_value: None,
+                recurrence: crate::model::Recurrence::None,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("who gets a text"));
+    }
+
+    #[test]
+    fn honor_mode_can_clear_tamper_locally() {
+        let env = TestEnv::new();
+        let store = env.open();
+        store.set_setting("lock_mode", "honor").unwrap();
+        tamper::record(store.integrity_key(), "records were deleted", "install").unwrap();
+        assert!(tamper::is_active());
+        clear_tamper_locally(&store).unwrap();
+        assert!(!tamper::is_active());
+    }
+
+    #[test]
+    fn accountable_mode_cannot_clear_tamper_locally() {
+        let env = TestEnv::new();
+        let store = env.open();
+        store.set_setting("lock_mode", "accountable").unwrap();
+        tamper::record(store.integrity_key(), "records were deleted", "install").unwrap();
+        assert!(clear_tamper_locally(&store).is_err());
+        assert!(tamper::is_active());
     }
 }

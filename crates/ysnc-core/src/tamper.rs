@@ -3,8 +3,9 @@
 //! Deleting or replacing `ysnc.db` used to unlock everything, because a fresh
 //! database has no rows left to fail verification. The sentinel records that we
 //! *did* detect a break, and the enforcer keeps the lock on while it exists.
-//! Clearing it needs the same external approval as any other override: there is
-//! no local button for it.
+//! In accountable mode, clearing it needs the same external approval as any
+//! override. Honor mode can clear it locally because that mode already lets
+//! you unlock yourself.
 
 use serde::{Deserialize, Serialize};
 
