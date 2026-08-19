@@ -240,7 +240,7 @@ pub struct AuditEvent {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LockSnapshot {
     pub locked: bool,
@@ -256,6 +256,17 @@ pub struct LockSnapshot {
     pub locking_ids: Vec<String>,
     #[serde(default)]
     pub tamper: bool,
+}
+
+impl LockSnapshot {
+    /// Same lock decision, ignoring when it was recorded.
+    pub fn same_state(&self, other: &Self) -> bool {
+        self.locked == other.locked
+            && self.tamper == other.tamper
+            && self.install_id == other.install_id
+            && self.tasks == other.tasks
+            && self.locking_ids == other.locking_ids
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

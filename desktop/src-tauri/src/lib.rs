@@ -6,6 +6,9 @@ use ysnc_core::model::{
     TodaySnapshot,
 };
 
+// Commands are declared `async` so Tauri runs them on its thread pool instead of
+// the main thread. They are synchronous functions doing blocking work (SQLite,
+// HTTP, files); on the main thread that work freezes the window.
 fn map_err(err: ysnc_core::Error) -> String {
     err.to_string()
 }
@@ -14,7 +17,7 @@ fn open_store() -> Result<Store, String> {
     Store::open().map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_today() -> Result<TodaySnapshot, String> {
     let store = open_store()?;
     store.expire_overdue().map_err(map_err)?;
@@ -54,7 +57,7 @@ fn get_today() -> Result<TodaySnapshot, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_commitment(input: NewCommitment) -> Result<Commitment, String> {
     let store = open_store()?;
     let row = store.create_from_input(input).map_err(map_err)?;
@@ -63,25 +66,25 @@ fn create_commitment(input: NewCommitment) -> Result<Commitment, String> {
     Ok(row)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn complete(id: String, evidence: Option<String>) -> Result<Commitment, String> {
     let store = open_store()?;
     complete_commitment(&store, &id, evidence).map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn override_request(id: String, reason: String) -> Result<Commitment, String> {
     let store = open_store()?;
     request_override(&store, &id, &reason).map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_history() -> Result<Vec<Commitment>, String> {
     let store = open_store()?;
     store.list_instances().map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_contacts() -> Result<Vec<Contact>, String> {
     open_store()?.list_contacts().map_err(map_err)
 }
@@ -96,7 +99,7 @@ struct ContactInput {
     member_phones: Vec<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_contact(input: ContactInput) -> Result<Contact, String> {
     if input.name.trim().is_empty() || input.phone.trim().is_empty() {
         return Err("Name and phone number are required".into());
@@ -118,12 +121,12 @@ fn save_contact(input: ContactInput) -> Result<Contact, String> {
     Ok(contact)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_contact(id: String) -> Result<(), String> {
     open_store()?.delete_contact(&id).map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_settings() -> Result<AppSettings, String> {
     open_store()?.app_settings().map_err(map_err)
 }
@@ -140,7 +143,7 @@ struct SettingsInput {
     backend_client_token: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_settings(input: SettingsInput) -> Result<AppSettings, String> {
     let store = open_store()?;
     store
@@ -188,7 +191,7 @@ fn save_settings(input: SettingsInput) -> Result<AppSettings, String> {
     store.app_settings().map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_tools() -> Result<Vec<ProtectedTool>, String> {
     open_store()?.list_tools().map_err(map_err)
 }
@@ -200,7 +203,7 @@ struct CustomToolInput {
     process_name: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn add_custom_tool(input: CustomToolInput) -> Result<ProtectedTool, String> {
     if input.name.trim().is_empty() || input.process_name.trim().is_empty() {
         return Err("Name and process name are required".into());
@@ -217,24 +220,24 @@ fn add_custom_tool(input: CustomToolInput) -> Result<ProtectedTool, String> {
     Ok(tool)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_custom_tool(id: String) -> Result<(), String> {
     open_store()?.delete_custom_tool(&id).map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_audit() -> Result<Vec<AuditEvent>, String> {
     open_store()?.list_audit(200).map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn install_enforcer() -> Result<String, String> {
     let path = ysnc_core::startup::install_enforcer().map_err(map_err)?;
     ysnc_core::startup::spawn_enforcer().map_err(map_err)?;
     Ok(path.display().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn uninstall_persistence() -> Result<(), String> {
     let store = open_store()?;
     if !store.locking_commitments().map_err(map_err)?.is_empty() {
@@ -250,7 +253,7 @@ fn uninstall_persistence() -> Result<(), String> {
     ysnc_core::startup::uninstall_login_item().map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn end_recurring_rule(id: String) -> Result<(), String> {
     let store = open_store()?;
     let mut row = store.get_commitment(&id).map_err(map_err)?;
@@ -268,27 +271,27 @@ fn end_recurring_rule(id: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_templates() -> Result<Vec<Commitment>, String> {
     open_store()?.list_templates().map_err(map_err)
 }
 
 /// Ask an accountability contact to clear a tamper lock. There is deliberately
 /// no local command that clears it.
-#[tauri::command]
+#[tauri::command(async)]
 fn request_tamper_override(contact_id: String, reason: String) -> Result<String, String> {
     let store = open_store()?;
     ysnc_core::actions::request_tamper_override(&store, &contact_id, &reason).map_err(map_err)
 }
 
 /// Reports every way the backend setup can be wrong, before you need it to work.
-#[tauri::command]
+#[tauri::command(async)]
 fn test_backend_connection() -> Result<String, String> {
     let store = open_store()?;
     ysnc_core::backend::check_connection(&store).map_err(map_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn contact_blocking_tasks(id: String) -> Result<Vec<String>, String> {
     open_store()?.contact_blocking_tasks(&id).map_err(map_err)
 }

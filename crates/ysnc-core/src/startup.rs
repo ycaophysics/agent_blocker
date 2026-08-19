@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
 #[allow(unused_imports)]
@@ -79,9 +80,23 @@ pub fn install_enforcer() -> Result<PathBuf> {
     Ok(dest)
 }
 
+/// A freshly spawned enforcer needs a moment before its first heartbeat. Without
+/// this, every UI poll would start another one.
+static LAST_SPAWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+const SPAWN_COOLDOWN: Duration = Duration::from_secs(15);
+
 pub fn spawn_enforcer() -> Result<()> {
     if enforcer_running() {
         return Ok(());
+    }
+    {
+        let mut last = LAST_SPAWN.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(previous) = *last {
+            if previous.elapsed() < SPAWN_COOLDOWN {
+                return Ok(());
+            }
+        }
+        *last = Some(Instant::now());
     }
     let path = {
         let installed = paths::enforcer_install_path()?;
@@ -93,10 +108,18 @@ pub fn spawn_enforcer() -> Result<()> {
             })?
         }
     };
-    Command::new(&path)
+    let mut command = Command::new(&path);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: never flash a console at the user.
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
         .spawn()
         .map_err(|e| Error::msg(format!("failed to start enforcer: {e}")))?;
     Ok(())
@@ -122,27 +145,49 @@ pub fn own_process_paths(desktop_exe: Option<&str>) -> Vec<PathBuf> {
     paths
 }
 
-pub fn enforcer_running() -> bool {
-    is_process_running("ysnc-enforcer")
+/// The enforcer refreshes this while it runs. Asking the operating system
+/// instead meant shelling out to `tasklist`, which pops a console window on
+/// Windows every single time — several times a second, once the UI started
+/// polling.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Heartbeat {
+    pid: u32,
+    at: String,
 }
 
-fn is_process_running(needle: &str) -> bool {
-    #[cfg(windows)]
-    {
-        let output = Command::new("tasklist")
-            .args(["/FI", &format!("IMAGENAME eq {needle}.exe"), "/NH"])
-            .output();
-        if let Ok(output) = output {
-            let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-            return text.contains(&format!("{needle}.exe"));
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
+const HEARTBEAT_STALE_AFTER: chrono::TimeDelta = chrono::TimeDelta::seconds(10);
+
+/// Called by the enforcer on every tick; writes at most once per interval.
+pub fn touch_heartbeat(last: &mut Option<Instant>) -> Result<()> {
+    if let Some(previous) = last {
+        if previous.elapsed() < HEARTBEAT_INTERVAL {
+            return Ok(());
         }
-        false
     }
-    #[cfg(not(windows))]
-    {
-        let output = Command::new("pgrep").args(["-f", needle]).output();
-        matches!(output, Ok(o) if !o.stdout.is_empty())
-    }
+    let beat = Heartbeat {
+        pid: std::process::id(),
+        at: chrono::Utc::now().to_rfc3339(),
+    };
+    paths::write_atomic(&paths::heartbeat_path()?, &serde_json::to_vec(&beat)?)?;
+    *last = Some(Instant::now());
+    Ok(())
+}
+
+pub fn enforcer_running() -> bool {
+    let Ok(path) = paths::heartbeat_path() else {
+        return false;
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(beat) = serde_json::from_str::<Heartbeat>(&raw) else {
+        return false;
+    };
+    let Ok(at) = chrono::DateTime::parse_from_rfc3339(&beat.at) else {
+        return false;
+    };
+    chrono::Utc::now().signed_duration_since(at.to_utc()) < HEARTBEAT_STALE_AFTER
 }
 
 pub fn uninstall_login_item() -> Result<()> {
@@ -234,5 +279,68 @@ fn install_login_item(enforcer: &Path) -> Result<()> {
         let _ = enforcer;
         let _ = ENFORCER_LABEL;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TestEnv;
+
+    #[test]
+    fn the_heartbeat_decides_whether_the_enforcer_is_running() {
+        let _env = TestEnv::new();
+        assert!(!enforcer_running(), "no heartbeat means not running");
+
+        let mut last = None;
+        touch_heartbeat(&mut last).unwrap();
+        assert!(enforcer_running());
+        assert!(last.is_some());
+
+        // Writes are rate limited, so a second call inside the interval is a
+        // no-op rather than another file write.
+        let before = std::fs::read_to_string(paths::heartbeat_path().unwrap()).unwrap();
+        touch_heartbeat(&mut last).unwrap();
+        assert_eq!(
+            before,
+            std::fs::read_to_string(paths::heartbeat_path().unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_stale_heartbeat_reads_as_stopped() {
+        let _env = TestEnv::new();
+        let stale = serde_json::json!({
+            "pid": 1,
+            "at": (chrono::Utc::now() - chrono::TimeDelta::minutes(5)).to_rfc3339(),
+        });
+        std::fs::write(
+            paths::heartbeat_path().unwrap(),
+            serde_json::to_vec(&stale).unwrap(),
+        )
+        .unwrap();
+        assert!(!enforcer_running(), "a killed enforcer must not look alive");
+    }
+
+    #[test]
+    fn checking_for_the_enforcer_never_launches_a_process() {
+        // Regression: this used to shell out to `tasklist`, which pops a console
+        // window on Windows every time the UI polled.
+        let source = include_str!("startup.rs");
+        let checker = source
+            .split("pub fn enforcer_running")
+            .nth(1)
+            .expect("function present");
+        let body = checker
+            .split(
+                "
+}",
+            )
+            .next()
+            .unwrap();
+        assert!(
+            !body.contains("Command::new"),
+            "enforcer_running must not spawn a process"
+        );
     }
 }

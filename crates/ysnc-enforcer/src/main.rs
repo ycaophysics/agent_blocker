@@ -1,3 +1,7 @@
+// No console window: this runs in the background for the whole session, and a
+// black window flashing on every launch is how the first build announced itself.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -17,27 +21,41 @@ fn main() {
     let mut last_notice: HashMap<String, Instant> = HashMap::new();
     let mut last_recurrence = Instant::now() - Duration::from_secs(60);
     let mut last_poll = Instant::now() - Duration::from_secs(5);
+    let mut last_heartbeat = None;
+    // Opened once: re-running the migration every 750ms fought with the desktop
+    // for write locks and made the window feel frozen.
+    let mut store = Store::open().ok();
 
     loop {
-        if let Err(err) = tick(
-            &mut sys,
-            &mut last_notice,
-            &mut last_recurrence,
-            &mut last_poll,
-        ) {
-            eprintln!("enforcer tick failed: {err}");
+        let _ = ysnc_core::startup::touch_heartbeat(&mut last_heartbeat);
+        if store.is_none() {
+            store = Store::open().ok();
+        }
+        if let Some(open) = &store {
+            if let Err(err) = tick(
+                open,
+                &mut sys,
+                &mut last_notice,
+                &mut last_recurrence,
+                &mut last_poll,
+            ) {
+                eprintln!("enforcer tick failed: {err}");
+                // The database may have been swapped underneath us; the next
+                // open re-reads it and the lock file catches the tampering.
+                store = None;
+            }
         }
         thread::sleep(Duration::from_millis(750));
     }
 }
 
 fn tick(
+    store: &Store,
     sys: &mut System,
     last_notice: &mut HashMap<String, Instant>,
     last_recurrence: &mut Instant,
     last_poll: &mut Instant,
 ) -> ysnc_core::Result<()> {
-    let store = Store::open()?;
     store.expire_overdue()?;
 
     if last_recurrence.elapsed() > Duration::from_secs(30) {
@@ -51,9 +69,9 @@ fn tick(
     }
 
     if last_poll.elapsed() > Duration::from_secs(3) {
-        if let Ok(decisions) = ysnc_core::backend::poll_decisions(&store) {
+        if let Ok(decisions) = ysnc_core::backend::poll_decisions(store) {
             for decision in decisions {
-                let _ = apply_decision(&store, &decision);
+                let _ = apply_decision(store, &decision);
             }
         }
         *last_poll = Instant::now();
@@ -63,7 +81,7 @@ fn tick(
     // all resolve to "locked" here rather than to an empty, unlocked snapshot.
     let state = store.evaluate_lock()?;
     if let Some(record) = &state.tamper {
-        maybe_send_tamper(&store, &record.id, &record.reason);
+        maybe_send_tamper(store, &record.id, &record.reason);
     }
     let locked = state.locked() || lockfile::fail_closed_locked(store.integrity_key());
     if !locked {
@@ -71,7 +89,7 @@ fn tick(
     }
 
     let tools = store.list_tools()?;
-    let own_paths = own_paths(&store);
+    let own_paths = own_paths(store);
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let self_pid = sysinfo::get_current_pid().ok();
 

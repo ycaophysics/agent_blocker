@@ -53,6 +53,10 @@ pub fn tamper_path() -> Result<PathBuf> {
     Ok(data_dir()?.join("tamper.json"))
 }
 
+pub fn heartbeat_path() -> Result<PathBuf> {
+    Ok(data_dir()?.join("heartbeat.json"))
+}
+
 pub fn enforcer_install_path() -> Result<PathBuf> {
     let exe_name = if cfg!(windows) {
         "ysnc-enforcer.exe"

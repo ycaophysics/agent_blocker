@@ -23,6 +23,9 @@ impl LockState {
     }
 }
 
+/// Bumping this re-runs `migrate`, which is idempotent by construction.
+const SCHEMA_VERSION: i64 = 2;
+
 pub struct Store {
     pub conn: Connection,
     integrity_key: Vec<u8>,
@@ -80,6 +83,17 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
+        // Schema work runs once per database, not on every open. The desktop
+        // opens the store on every UI poll and the enforcer on every tick;
+        // re-running the DDL and the signature scan each time made the two
+        // processes fight over write locks.
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        if version >= SCHEMA_VERSION {
+            return Ok(());
+        }
         self.conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS meta (
@@ -159,6 +173,8 @@ impl Store {
         self.seed_tools()?;
         self.seed_settings()?;
         self.upgrade_signatures()?;
+        self.conn
+            .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
     }
 
@@ -826,8 +842,11 @@ impl Store {
     /// Reasons to distrust the local state. Deleting the database, swapping in
     /// another one, or hand-editing the lock file all land here rather than
     /// quietly producing an unlocked snapshot.
-    fn tamper_reasons(&self) -> Result<Vec<String>> {
+    /// Returns the reasons to distrust local state, plus the previous snapshot
+    /// when it was readable.
+    fn tamper_reasons(&self) -> Result<(Vec<String>, Option<LockSnapshot>)> {
         let mut reasons = Vec::new();
+        let mut previous_snapshot = None;
         if let Some(reason) = self.integrity_failure()? {
             reasons.push(reason);
         }
@@ -841,6 +860,7 @@ impl Store {
                 }
             }
             Ok(Some(previous)) => {
+                previous_snapshot = Some(previous.clone());
                 if !previous.install_id.is_empty() && previous.install_id != self.install_id {
                     reasons.push(
                         "The commitment database was replaced with a different one.".to_string(),
@@ -860,13 +880,13 @@ impl Store {
             }
             Ok(None) => {}
         }
-        Ok(reasons)
+        Ok((reasons, previous_snapshot))
     }
 
     /// Recomputes the lock, records tampering, and rewrites the lock file.
     /// Every caller that changes commitment state ends here.
     pub fn evaluate_lock(&self) -> Result<LockState> {
-        let reasons = self.tamper_reasons()?;
+        let (reasons, previous) = self.tamper_reasons()?;
         let tamper = if reasons.is_empty() {
             tamper::read(&self.integrity_key)?
         } else {
@@ -884,7 +904,7 @@ impl Store {
         if let Some(record) = &tamper {
             tasks.push(format!("Tamper detected: {}", record.reason));
         }
-        let snapshot = LockSnapshot {
+        let mut snapshot = LockSnapshot {
             locked: tamper.is_some() || !locking.is_empty(),
             tasks,
             updated_at: chrono::Utc::now().to_rfc3339(),
@@ -892,7 +912,16 @@ impl Store {
             locking_ids: locking.iter().map(|c| c.id.clone()).collect(),
             tamper: tamper.is_some(),
         };
-        crate::lockfile::write_lock(&self.integrity_key, &snapshot)?;
+        // Only write when the state actually changed. The desktop and the
+        // enforcer both evaluate constantly, and rewriting an identical file
+        // several times a second only makes each one read a file the other is
+        // replacing. The timestamp alone is not a change.
+        match previous {
+            Some(previous) if previous.same_state(&snapshot) => {
+                snapshot.updated_at = previous.updated_at;
+            }
+            _ => crate::lockfile::write_lock(&self.integrity_key, &snapshot)?,
+        }
         Ok(LockState { snapshot, tamper })
     }
 }
@@ -1047,6 +1076,11 @@ mod tests {
                     "UPDATE commitments SET integrity = ?1 WHERE id = ?2",
                     params![legacy, row.id],
                 )
+                .unwrap();
+            // 0.1 never stamped a schema version, so its databases read as 0.
+            store
+                .conn
+                .execute_batch("PRAGMA user_version = 0;")
                 .unwrap();
             row
         };
