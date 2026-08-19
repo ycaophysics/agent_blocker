@@ -1,0 +1,35 @@
+# Fly.io deployment. Railway and Render auto-detect the Dockerfile and ignore
+# this file.
+#
+# Set these as secrets in the Fly dashboard (or `fly secrets set`), never here:
+#   OVERRIDE_SIGNING_SECRET, SENDBLUE_WEBHOOK_SECRET, CLIENT_API_TOKEN,
+#   SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET, SENDBLUE_FROM_NUMBER
+
+app = "you-shall-not-code"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  YSNC_SERVER_DB = "/data/ysnc-server.db"
+
+# Keeps pending override requests across deploys.
+[mounts]
+  source = "ysnc_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  # Sendblue webhooks wake the machine on delivery, so it can sleep when idle.
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"

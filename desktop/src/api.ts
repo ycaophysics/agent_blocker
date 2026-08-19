@@ -48,6 +48,7 @@ export const api = {
   uninstallPersistence: () => invoke<void>("uninstall_persistence"),
   templates: () => invoke<Commitment[]>("list_templates"),
   endRule: (id: string) => invoke<void>("end_recurring_rule", { id }),
+  testBackendConnection: () => invoke<string>("test_backend_connection"),
   requestTamperOverride: (contactId: string, reason: string) =>
     invoke<string>("request_tamper_override", { contactId, reason }),
 };

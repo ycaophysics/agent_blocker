@@ -158,6 +158,19 @@ def get_override(commitment_id: str) -> dict:
     }
 
 
+@app.get("/signing-check", dependencies=[Depends(require_client_token)])
+def signing_check(nonce: str) -> dict:
+    """Proves this backend holds the same signing secret as the desktop client.
+
+    Pasting a mismatched OVERRIDE_SIGNING_SECRET otherwise fails silently: every
+    approval would arrive with a signature the client rejects, and the user would
+    only find out while locked out and waiting.
+    """
+    if not nonce or len(nonce) < 8:
+        raise HTTPException(status_code=400, detail="nonce must be at least 8 characters")
+    return {"signature": signing.sign(settings.override_signing_secret.strip(), nonce)}
+
+
 @app.post("/webhooks/sendblue")
 async def sendblue_webhook(
     request: Request,

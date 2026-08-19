@@ -23,6 +23,15 @@ FastAPI backend: override authorization + Sendblue inbound webhooks
 
 Closing the GUI does not unlock tools. The background enforcer keeps watching processes.
 
+## Install it without a terminal
+
+If you just want to use the app rather than develop it, see
+**[docs/DEPLOY.md](docs/DEPLOY.md)**: host the approval service once from a web
+dashboard, tag a release so GitHub builds the Windows and macOS installers, and
+enter everything else in Settings.
+
+The rest of this file is for working on the code.
+
 ## Prerequisites
 
 - Rust (stable)

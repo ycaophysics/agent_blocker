@@ -3,7 +3,7 @@ use std::time::Duration;
 use crate::credentials;
 use crate::db::Store;
 use crate::error::{Error, Result};
-use crate::model::{Commitment, CommitmentState, OverrideDecision};
+use crate::model::{new_id, Commitment, CommitmentState, OverrideDecision};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -146,6 +146,89 @@ pub fn register_tamper_override(
         reason,
         code,
         contact_id,
+    )
+}
+
+/// Checks everything setup can get wrong, in the order a person would hit it:
+/// wrong URL, backend not configured, wrong client token, mismatched signing
+/// secret. The last one is the nasty case — it fails silently at the worst
+/// possible moment, while you are locked out waiting for an approval that the
+/// client will refuse.
+pub fn check_connection(store: &Store) -> Result<String> {
+    let base = base_url(store)?;
+    let client = client()?;
+
+    let health = client
+        .get(format!("{base}/health"))
+        .send()
+        .map_err(|e| Error::msg(format!("Could not reach {base}: {e}")))?;
+    if !health.status().is_success() {
+        return Err(Error::msg(format!(
+            "{base} answered {} for /health",
+            health.status()
+        )));
+    }
+    let body: serde_json::Value = health
+        .json()
+        .map_err(|_| Error::msg("That URL answered, but it is not this backend."))?;
+    if body.get("app").and_then(|v| v.as_str()) != Some("you-shall-not-code") {
+        return Err(Error::msg(
+            "Something answered at that URL, but it is not the override backend.",
+        ));
+    }
+    if !body
+        .get("configured")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return Err(Error::msg(
+            "Backend is reachable but refuses to work: its secrets are missing or still              placeholders. Check the environment variables where it is hosted.",
+        ));
+    }
+
+    // A commitment id that cannot exist: 404 means the token was accepted.
+    let probe = client
+        .get(format!("{base}/overrides/connection-probe-{}", new_id()))
+        .bearer_auth(token()?)
+        .send()
+        .map_err(|e| Error::Http(e.to_string()))?;
+    match probe.status() {
+        reqwest::StatusCode::NOT_FOUND => {}
+        reqwest::StatusCode::UNAUTHORIZED => {
+            return Err(Error::msg(
+                "Backend rejected the client token. It must match CLIENT_API_TOKEN where the                  backend is hosted.",
+            ));
+        }
+        other => return Err(Error::msg(format!("Backend answered {other} unexpectedly"))),
+    }
+
+    let nonce = new_id();
+    let response = client
+        .get(format!("{base}/signing-check"))
+        .query(&[("nonce", &nonce)])
+        .bearer_auth(token()?)
+        .send()
+        .map_err(|e| Error::Http(e.to_string()))?;
+    if !response.status().is_success() {
+        return Err(Error::msg(format!(
+            "Backend answered {} for the signing check",
+            response.status()
+        )));
+    }
+    let body: serde_json::Value = response.json().map_err(|e| Error::Http(e.to_string()))?;
+    let theirs = body.get("signature").and_then(|v| v.as_str()).unwrap_or("");
+    let secret = credentials::get_secret(credentials::OVERRIDE_SIGNING_SECRET)?
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| Error::msg("Override signing secret is not set in Settings."))?;
+    if !crate::integrity::verify(secret.trim().as_bytes(), &nonce, theirs) {
+        return Err(Error::msg(
+            "Override signing secret does not match the backend. Approvals would be rejected.              Copy OVERRIDE_SIGNING_SECRET from the backend into Settings.",
+        ));
+    }
+
+    Ok(
+        "Connected. Backend is configured, the client token works, and the signing secret matches."
+            .to_string(),
     )
 }
 

@@ -26,26 +26,46 @@ function hostTriple() {
   return line.replace("host:", "").trim();
 }
 
-function main() {
-  const triple = process.env.TAURI_ENV_TARGET_TRIPLE || hostTriple();
-  const host = hostTriple();
+/** Builds for one concrete triple and returns the path to the binary. */
+function buildFor(triple, host) {
   const args = ["build", "--release", "-p", "ysnc-enforcer"];
   if (triple !== host) {
     args.push("--target", triple);
   }
-
   console.log(`[sidecar] cargo ${args.join(" ")}`);
   execFileSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
 
   const exeSuffix = triple.includes("windows") ? ".exe" : "";
-  const built = triple === host
-    ? join(repoRoot, "target", "release", `ysnc-enforcer${exeSuffix}`)
-    : join(repoRoot, "target", triple, "release", `ysnc-enforcer${exeSuffix}`);
+  const built =
+    triple === host
+      ? join(repoRoot, "target", "release", `ysnc-enforcer${exeSuffix}`)
+      : join(repoRoot, "target", triple, "release", `ysnc-enforcer${exeSuffix}`);
   if (!existsSync(built)) {
     throw new Error(`cargo reported success but ${built} is missing`);
   }
+  return built;
+}
 
+function main() {
+  const triple = process.env.TAURI_ENV_TARGET_TRIPLE || hostTriple();
+  const host = hostTriple();
   mkdirSync(outDir, { recursive: true });
+
+  // A universal macOS app needs a universal sidecar: cargo cannot target it, so
+  // build both architectures and lipo them together.
+  if (triple === "universal-apple-darwin") {
+    const intel = buildFor("x86_64-apple-darwin", host);
+    const arm = buildFor("aarch64-apple-darwin", host);
+    const staged = join(outDir, "ysnc-enforcer-universal-apple-darwin");
+    execFileSync("lipo", ["-create", "-output", staged, intel, arm], {
+      stdio: "inherit",
+    });
+    console.log(`[sidecar] staged ${staged} (${statSync(staged).size} bytes, universal)`);
+    return;
+  }
+
+  const built = buildFor(triple, host);
+  const exeSuffix = triple.includes("windows") ? ".exe" : "";
   const staged = join(outDir, `ysnc-enforcer-${triple}${exeSuffix}`);
   copyFileSync(built, staged);
   console.log(`[sidecar] staged ${staged} (${statSync(staged).size} bytes)`);

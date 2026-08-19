@@ -281,6 +281,13 @@ fn request_tamper_override(contact_id: String, reason: String) -> Result<String,
     ysnc_core::actions::request_tamper_override(&store, &contact_id, &reason).map_err(map_err)
 }
 
+/// Reports every way the backend setup can be wrong, before you need it to work.
+#[tauri::command]
+fn test_backend_connection() -> Result<String, String> {
+    let store = open_store()?;
+    ysnc_core::backend::check_connection(&store).map_err(map_err)
+}
+
 #[tauri::command]
 fn contact_blocking_tasks(id: String) -> Result<Vec<String>, String> {
     open_store()?.contact_blocking_tasks(&id).map_err(map_err)
@@ -318,7 +325,8 @@ pub fn run() {
             end_recurring_rule,
             list_templates,
             request_tamper_override,
-            contact_blocking_tasks
+            contact_blocking_tasks,
+            test_backend_connection
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

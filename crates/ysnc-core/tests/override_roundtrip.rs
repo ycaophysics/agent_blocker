@@ -257,3 +257,48 @@ fn a_registration_lost_to_an_outage_is_retried_by_polling() {
     apply_decision(&store, &decisions[0]).unwrap();
     assert!(!store.evaluate_lock().unwrap().locked());
 }
+
+#[test]
+fn the_connection_test_names_what_is_wrong() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_var("YSNC_DATA_DIR", dir.path());
+    let server_db = dir.path().join("server.db");
+    let Some(backend_process) = start_backend(&server_db) else {
+        return;
+    };
+    let port = backend_process.port;
+    let store = Store::open().unwrap();
+
+    // No URL configured.
+    store.set_setting("backend_url", "").unwrap();
+    let err = backend::check_connection(&store).unwrap_err().to_string();
+    assert!(err.contains("Backend URL"), "{err}");
+
+    // A URL that is not this backend.
+    store
+        .set_setting("backend_url", "http://127.0.0.1:1")
+        .unwrap();
+    let err = backend::check_connection(&store).unwrap_err().to_string();
+    assert!(err.contains("Could not reach"), "{err}");
+
+    // Right URL, wrong client token.
+    store
+        .set_setting("backend_url", &format!("http://127.0.0.1:{port}"))
+        .unwrap();
+    credentials::set_secret(credentials::BACKEND_CLIENT_TOKEN, "wrong-token").unwrap();
+    let err = backend::check_connection(&store).unwrap_err().to_string();
+    assert!(err.contains("client token"), "{err}");
+
+    // Right token, mismatched signing secret. This is the failure that would
+    // otherwise stay invisible until an approval arrived and was rejected.
+    credentials::set_secret(credentials::BACKEND_CLIENT_TOKEN, TOKEN).unwrap();
+    credentials::set_secret(credentials::OVERRIDE_SIGNING_SECRET, "not-the-same-secret").unwrap();
+    let err = backend::check_connection(&store).unwrap_err().to_string();
+    assert!(err.contains("signing secret does not match"), "{err}");
+
+    // Everything correct.
+    credentials::set_secret(credentials::OVERRIDE_SIGNING_SECRET, SIGNING).unwrap();
+    let ok = backend::check_connection(&store).unwrap();
+    assert!(ok.starts_with("Connected"), "{ok}");
+}

@@ -191,3 +191,22 @@ def test_backend_refuses_to_start_with_placeholder_secrets(tmp_path, monkeypatch
 def test_env_file_is_not_read_during_tests():
     # The fixtures rely on env vars winning; a stray backend/.env must not leak in.
     assert not os.path.exists("app/.env")
+
+
+def test_signing_check_proves_the_shared_secret(client):
+    import hmac
+    import hashlib
+
+    nonce = "a-long-enough-nonce"
+    body = client.get("/signing-check", params={"nonce": nonce}, headers=AUTH).json()
+    expected = hmac.new(SIGNING.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    assert body["signature"] == expected
+
+
+def test_signing_check_needs_the_client_token(client):
+    assert client.get("/signing-check", params={"nonce": "a-long-enough-nonce"}).status_code == 401
+
+
+def test_signing_check_rejects_a_short_nonce(client):
+    response = client.get("/signing-check", params={"nonce": "short"}, headers=AUTH)
+    assert response.status_code == 400

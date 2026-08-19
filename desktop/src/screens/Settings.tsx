@@ -17,6 +17,7 @@ export function SettingsScreen() {
   const [apiSecret, setApiSecret] = useState("");
   const [signing, setSigning] = useState("");
   const [clientToken, setClientToken] = useState("");
+  const [testing, setTesting] = useState(false);
   const [loadError, setLoadError] = useState("");
 
   async function load() {
@@ -76,6 +77,19 @@ export function SettingsScreen() {
       await load();
     } catch (err) {
       setError(String(err));
+    }
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    setError("");
+    setNotice("");
+    try {
+      setNotice(await api.testBackendConnection());
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setTesting(false);
     }
   }
 
@@ -202,7 +216,17 @@ export function SettingsScreen() {
           />
         </label>
         <p className="muted">Credential storage: {settings.credentialStorage}.</p>
-        <button className="primary">Save</button>
+        <div className="actions">
+          <button className="primary">Save</button>
+          <button type="button" disabled={testing} onClick={testConnection}>
+            {testing ? "Testing…" : "Test backend connection"}
+          </button>
+        </div>
+        <p className="muted">
+          Save first, then test. The test checks the URL, the client token and that the signing
+          secret matches — a mismatched secret would otherwise only show up while you are locked
+          out waiting for an approval.
+        </p>
       </form>
 
       <form className="stack card" onSubmit={addContact}>
