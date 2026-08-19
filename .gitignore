@@ -1,0 +1,17 @@
+target/
+node_modules/
+dist/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+Thumbs.db
+backend/data/
+desktop/src-tauri/gen/
+.gstack/
+desktop/src-tauri/binaries/

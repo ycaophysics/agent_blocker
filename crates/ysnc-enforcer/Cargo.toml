@@ -1,0 +1,11 @@
+[package]
+name = "ysnc-enforcer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", features = ["clock"] }
+notify-rust = "4"
+sysinfo = "0.33"
+ysnc-core = { path = "../ysnc-core" }
