@@ -8,7 +8,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,23 +52,33 @@ function main() {
   mkdirSync(outDir, { recursive: true });
 
   // A universal macOS app needs a universal sidecar: cargo cannot target it, so
-  // build both architectures and lipo them together.
+  // build both architectures and lipo them together. tauri-build still compiles
+  // once per arch and looks for the arch-specific names, so those must exist too.
   if (triple === "universal-apple-darwin") {
-    const intel = buildFor("x86_64-apple-darwin", host);
-    const arm = buildFor("aarch64-apple-darwin", host);
+    const intel = stageNamed(buildFor("x86_64-apple-darwin", host), "x86_64-apple-darwin");
+    const arm = stageNamed(buildFor("aarch64-apple-darwin", host), "aarch64-apple-darwin");
     const staged = join(outDir, "ysnc-enforcer-universal-apple-darwin");
     execFileSync("lipo", ["-create", "-output", staged, intel, arm], {
       stdio: "inherit",
     });
+    chmodSync(staged, 0o755);
     console.log(`[sidecar] staged ${staged} (${statSync(staged).size} bytes, universal)`);
     return;
   }
 
   const built = buildFor(triple, host);
   const exeSuffix = triple.includes("windows") ? ".exe" : "";
+  const staged = stageNamed(built, triple, exeSuffix);
+  console.log(`[sidecar] staged ${staged} (${statSync(staged).size} bytes)`);
+}
+
+function stageNamed(built, triple, exeSuffix = "") {
   const staged = join(outDir, `ysnc-enforcer-${triple}${exeSuffix}`);
   copyFileSync(built, staged);
-  console.log(`[sidecar] staged ${staged} (${statSync(staged).size} bytes)`);
+  if (!triple.includes("windows")) {
+    chmodSync(staged, 0o755);
+  }
+  return staged;
 }
 
 main();

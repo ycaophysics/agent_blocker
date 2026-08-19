@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the Windows installer and the macOS app so nobody has to build them
-# locally. Push a tag (v0.1.0) to get a draft release with both attached, or run
+# locally. Push a tag (v0.1.1) to get a draft release with both attached, or run
 # it by hand from the Actions tab to get downloadable artifacts.
 
 on:
@@ -54,8 +54,14 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      # The enforcer is a bundled sidecar; `npm run build` stages it, and the
-      # packaging test fails the build if it ever stops being declared.
+      # tauri-build refuses to compile the desktop crate unless the sidecar
+      # file already exists, so stage it before the packaging test — not after.
+      - name: Stage enforcer sidecar
+        working-directory: desktop
+        run: npm run sidecar
+
+      # Confirms the enforcer is still declared as a bundled sidecar and that
+      # a staged binary carries the target-triple name Tauri looks for.
       - name: Check packaging guards
         run: cargo test -p desktop --test packaging
 
@@ -79,11 +85,33 @@ jobs:
           releaseDraft: true
           args: ${{ matrix.args }}
 
+      - name: Confirm the enforcer is inside the bundle
+        shell: bash
+        run: |
+          set -eu
+          ls -la desktop/src-tauri/binaries
+          test -n "$(ls desktop/src-tauri/binaries/ysnc-enforcer-* 2>/dev/null)"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            sidecar=$(find target -path '*/MacOS/ysnc-enforcer' -type f | head -n 1 || true)
+            test -n "$sidecar"
+            echo "sidecar in app bundle: $sidecar"
+            dmg=$(find target -name '*.dmg' | head -n 1 || true)
+            test -n "$dmg"
+            echo "dmg: $dmg"
+          else
+            msi=$(find target/release/bundle/msi -name '*.msi' | head -n 1 || true)
+            nsis=$(find target/release/bundle/nsis -name '*.exe' | head -n 1 || true)
+            test -n "$msi"
+            test -n "$nsis"
+            echo "msi: $msi"
+            echo "nsis: $nsis"
+          fi
+
       - name: List bundled installers
         if: always()
         shell: bash
         run: |
-          find target -type f \( -name '*.msi' -o -name '*.exe' -o -name '*.dmg' -o -name '*.app' \) -print 2>/dev/null || true
+          find target \( -name '*.msi' -o -name '*.exe' -o -name '*.dmg' -o -name '*.app' \) -print 2>/dev/null || true
           ls -la desktop/src-tauri/binaries 2>/dev/null || true
 
       - name: Upload installers as artifacts

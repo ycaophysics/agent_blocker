@@ -24,8 +24,10 @@ reach the UI as `TodaySnapshot.enforcerError`.
 
 **Prevention checklist**
 
-- [ ] `cargo test -p desktop --test packaging` passes (it asserts the sidecar is
-      declared and that the build script stages it).
+- [ ] `npm run sidecar` then `cargo test -p desktop --test packaging` (the
+      packaging test compiles the desktop crate, and tauri-build errors if the
+      sidecar file is not already staged — see
+      `2026-08-19-macos-installer-missing-sidecar.md`).
 - [ ] After any `tauri.conf.json` or build-script change, run `npm run tauri build`
       and confirm both `desktop.exe` and `ysnc-enforcer.exe` are in the bundle
       (`msiexec /a <msi> /qn TARGETDIR=<dir>` and list the `.exe` files).

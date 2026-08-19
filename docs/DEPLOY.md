@@ -83,7 +83,7 @@ overrides.
 Push a tag and GitHub builds both. From GitHub Desktop:
 
 1. **Repository → Push** (make sure your work is pushed)
-2. **History** → right-click the top commit → **Create tag** → `v0.1.0`
+2. **History** → right-click the top commit → **Create tag** → `v0.1.1`
 3. **Push** again to send the tag
 
 The **Actions** tab builds the Windows `.msi` and the macOS `.dmg`, then attaches

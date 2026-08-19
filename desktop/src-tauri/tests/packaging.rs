@@ -4,7 +4,7 @@
 //! nothing enforced it. These tests fail if the enforcer stops being part of the
 //! bundle.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -14,6 +14,18 @@ fn config() -> serde_json::Value {
     let raw = std::fs::read_to_string(manifest_dir().join("tauri.conf.json"))
         .expect("tauri.conf.json is readable");
     serde_json::from_str(&raw).expect("tauri.conf.json is valid JSON")
+}
+
+#[test]
+fn the_bundle_identifier_does_not_end_with_app() {
+    let config = config();
+    let identifier = config["identifier"]
+        .as_str()
+        .expect("identifier is a string");
+    assert!(
+        !identifier.ends_with(".app"),
+        "macOS cannot bundle an identifier that ends with .app (it collides with the app bundle extension), found {identifier}"
+    );
 }
 
 #[test]
@@ -49,9 +61,13 @@ fn the_build_command_stages_the_sidecar() {
         script.contains("sidecar"),
         "the build script must stage the enforcer sidecar, found `{script}`"
     );
+    let sidecar_script = std::fs::read_to_string(manifest_dir().join("../scripts/build-sidecar.mjs"))
+        .expect("the sidecar build script is missing");
     assert!(
-        Path::new(&manifest_dir().join("../scripts/build-sidecar.mjs")).exists(),
-        "the sidecar build script is missing"
+        sidecar_script.contains("x86_64-apple-darwin")
+            && sidecar_script.contains("aarch64-apple-darwin")
+            && sidecar_script.contains("universal-apple-darwin"),
+        "universal macOS staging must keep per-arch sidecar names; tauri-build looks those up while compiling each arch"
     );
 }
 
