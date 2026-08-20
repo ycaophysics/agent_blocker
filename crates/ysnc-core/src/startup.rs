@@ -223,6 +223,19 @@ pub fn uninstall_login_item() -> Result<()> {
     }
 }
 
+/// Whether launchd already knows the job. `launchctl list <label>` exits
+/// non-zero when it does not, which is cheaper and quieter than reloading.
+#[cfg(target_os = "macos")]
+fn login_item_registered() -> bool {
+    Command::new("launchctl")
+        .args(["list", ENFORCER_LABEL])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 fn install_login_item(enforcer: &Path) -> Result<()> {
     #[cfg(windows)]
     {
@@ -262,10 +275,23 @@ fn install_login_item(enforcer: &Path) -> Result<()> {
 </plist>
 "#
         );
+        // The enforcer reinstalls itself on every start, so this used to rewrite
+        // the plist and bounce launchd several times a session. macOS announces
+        // each of those as "Background Items Added", and the unload killed the
+        // very process doing the installing. Touch launchd only when the file
+        // actually changed or the job is not registered.
+        let unchanged = fs::read_to_string(&plist_path)
+            .map(|existing| existing == plist)
+            .unwrap_or(false);
+        if unchanged && login_item_registered() {
+            return Ok(());
+        }
         fs::write(&plist_path, plist)?;
-        let _ = Command::new("launchctl")
-            .args(["unload", plist_path.to_str().unwrap_or_default()])
-            .status();
+        if login_item_registered() {
+            let _ = Command::new("launchctl")
+                .args(["unload", plist_path.to_str().unwrap_or_default()])
+                .status();
+        }
         let status = Command::new("launchctl")
             .args(["load", plist_path.to_str().unwrap_or_default()])
             .status()?;

@@ -71,6 +71,21 @@ fn the_build_command_stages_the_sidecar() {
     );
 }
 
+#[test]
+fn the_ui_opens_the_store_through_one_cached_slot() {
+    let source = std::fs::read_to_string(manifest_dir().join("src/lib.rs"))
+        .expect("desktop lib.rs is readable");
+    let opens = source.matches("Store::open()").count();
+    assert_eq!(
+        opens, 1,
+        "Store::open reads the integrity key; extra calls belong on the poll path and re-prompt the keychain, found {opens}"
+    );
+    assert!(
+        source.contains("store_slot"),
+        "UI commands must reuse one Store so polling does not re-read the keychain"
+    );
+}
+
 /// Only meaningful after a build. Skipped when nothing has been staged yet so a
 /// clean checkout still passes.
 #[test]

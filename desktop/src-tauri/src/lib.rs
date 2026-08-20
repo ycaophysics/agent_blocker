@@ -1,3 +1,6 @@
+use std::ops::Deref;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
 use serde::Deserialize;
 use ysnc_core::actions::{
     apply_decision, clear_tamper_locally, complete_commitment, request_override,
@@ -15,8 +18,33 @@ fn map_err(err: ysnc_core::Error) -> String {
     err.to_string()
 }
 
-fn open_store() -> Result<Store, String> {
-    Store::open().map_err(map_err)
+/// One connection for the UI process. Opening a store reads the integrity key,
+/// and the window polls three commands at once; reusing the connection keeps
+/// those polls off the keychain path.
+fn store_slot() -> &'static Mutex<Option<Store>> {
+    static SLOT: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+struct OpenStore {
+    guard: MutexGuard<'static, Option<Store>>,
+}
+
+impl Deref for OpenStore {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        self.guard.as_ref().expect("open_store populates the slot")
+    }
+}
+
+fn open_store() -> Result<OpenStore, String> {
+    let mut guard = store_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = Some(Store::open().map_err(map_err)?);
+    }
+    Ok(OpenStore { guard })
 }
 
 #[tauri::command(async)]
@@ -315,9 +343,11 @@ fn contact_blocking_tasks(id: String) -> Result<Vec<String>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Ok(store) = Store::open() {
+    if let Ok(store) = open_store() {
         // The enforcer exempts our own executables by path, so it needs to know
-        // where this one lives.
+        // where this one lives. Open first so an unsigned build can mirror the
+        // integrity key to disk before the enforcer process starts and asks
+        // the keychain of its own.
         if let Ok(exe) = std::env::current_exe() {
             let _ = store.set_setting("desktop_exe", &exe.to_string_lossy());
         }

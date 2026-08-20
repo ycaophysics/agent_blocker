@@ -2,7 +2,7 @@
 //!
 //! `YSNC_DATA_DIR` is process-wide, so store tests take a lock and hold it for
 //! the whole test. Setting it also keeps secrets out of the machine's real
-//! keychain (see `credentials::use_keychain`).
+//! keychain.
 
 use std::sync::{Mutex, MutexGuard};
 
