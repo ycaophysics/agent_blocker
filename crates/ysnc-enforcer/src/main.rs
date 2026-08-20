@@ -25,11 +25,21 @@ fn main() {
     // Opened once: re-running the migration every 750ms fought with the desktop
     // for write locks and made the window feel frozen.
     let mut store = Store::open().ok();
+    // Opening the store reads the integrity key, so a failed open is a keychain
+    // question. Retrying it at loop speed asks that question faster than anyone
+    // can answer it.
+    let mut next_open = Instant::now();
 
     loop {
         let _ = ysnc_core::startup::touch_heartbeat(&mut last_heartbeat);
-        if store.is_none() {
-            store = Store::open().ok();
+        if store.is_none() && Instant::now() >= next_open {
+            match Store::open() {
+                Ok(open) => store = Some(open),
+                Err(err) => {
+                    eprintln!("enforcer could not open its store: {err}");
+                    next_open = Instant::now() + Duration::from_secs(30);
+                }
+            }
         }
         if let Some(open) = &store {
             if let Err(err) = tick(
