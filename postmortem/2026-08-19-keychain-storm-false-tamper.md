@@ -49,6 +49,16 @@ there is no commitment.
 - Secrets are cached per process, keyed by data directory, invalidated through a
   `.secrets-revision` file the writer bumps — so the other process notices a
   rewrite without asking the keychain whether anything changed.
+- Cache misses share one in-flight backend call. The first cache still released
+  the lock before `get_password`, so three overlapping UI commands each missed
+  and each raised a dialog — faster than the user could click them.
+- Unsigned / ad-hoc macOS binaries never write new keychain items. After one
+  successful read they copy the secret to a 0600 file and a `.*.mirrored`
+  marker; later processes skip the keychain. A stray `.integrity-key` *without*
+  that marker still queries the keychain, so a leftover file from a denied
+  prompt cannot replace the real key.
+- The desktop keeps one `Store` for the process instead of opening a new one on
+  every polled command.
 - `install_login_item` only rewrites the plist and bounces launchd when the file
   actually changed or the job is not registered. It ran on every enforcer start,
   and each unload killed the process doing the installing.
@@ -56,10 +66,16 @@ there is no commitment.
 ## Prevention checklist
 
 - [ ] No keychain read on a polled path. If the UI or the enforcer polls it, the
-      value is cached or lives in SQLite.
+      value is cached or lives in SQLite. Overlapping commands must share one
+      in-flight read, not each call `get_password`.
 - [ ] Any code that can *create* a key or secret proves the store is empty first;
-      an error is never evidence of absence.
+      an error is never evidence of absence. A leftover `.integrity-key` file is
+      not proof the keychain is empty unless a `.integrity-key.mirrored` marker
+      says we put it there.
 - [ ] A fail-closed state must have a reachable exit. Tamper with no commitment
       needs the honor-mode clear path to be obvious in the UI.
 - [ ] After changing anything under `credentials.rs`, check for a stray
       `.integrity-key` in the data directory — it means a rotation happened.
+      Prefer the keychain item over an unmarked file.
+- [ ] Unsigned macOS builds (`codesign -dv` shows `adhoc` or no Team ID) must
+      not create login-keychain items. Rebuilding changes the ACL identity.
