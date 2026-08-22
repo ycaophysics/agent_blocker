@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatError } from "@/lib/format";
+import { useI18n } from "@/i18n";
 
 export function NewCommitment({
   onCreated,
@@ -26,6 +27,7 @@ export function NewCommitment({
   const [recurrence, setRecurrence] = useState<Recurrence>("none");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { t } = useI18n();
 
   useEffect(() => {
     api.contacts().then((rows) => {
@@ -54,7 +56,7 @@ export function NewCommitment({
       setEvidenceValue("");
       onCreated();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -65,47 +67,47 @@ export function NewCommitment({
   return (
     <section className="grid max-w-xl gap-6">
       <div>
-        <h1 className="text-3xl font-medium tracking-tight">New task</h1>
+        <h1 className="text-3xl font-medium tracking-tight">{t.newTask.title}</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Creating it locks coding tools immediately. When you finish, they get a text.
+          {t.newTask.intro}
         </p>
       </div>
       {missingContact && (
         <Alert>
-          <AlertTitle>No one to text</AlertTitle>
-          <AlertDescription>Add who gets a message when you finish.</AlertDescription>
+          <AlertTitle>{t.newTask.noContactTitle}</AlertTitle>
+          <AlertDescription>{t.newTask.noContactBody}</AlertDescription>
           {onNeedContact && (
             <Button className="mt-3" size="lg" type="button" onClick={onNeedContact}>
-              Open setup
+              {t.newTask.openSetup}
             </Button>
           )}
         </Alert>
       )}
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Could not create</AlertTitle>
+          <AlertTitle>{t.newTask.createFailed}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       <form className="grid gap-4" onSubmit={onSubmit}>
-        <Field id="task" label="Task">
+        <Field id="task" label={t.newTask.task}>
           <Input
             id="task"
             className="h-10"
             required
             value={task}
             onChange={(e) => setTask(e.target.value)}
-            placeholder="Send 5 cold outreach messages"
+            placeholder={t.newTask.taskPlaceholder}
           />
         </Field>
-        <Field id="description" label="Description">
+        <Field id="description" label={t.newTask.description}>
           <Textarea
             id="description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
         </Field>
-        <Field id="deadline" label="Deadline">
+        <Field id="deadline" label={t.newTask.deadline}>
           <Input
             id="deadline"
             className="h-10"
@@ -114,10 +116,10 @@ export function NewCommitment({
             onChange={(e) => setDeadline(e.target.value)}
           />
         </Field>
-        <Field label="Who gets a text when you finish">
+        <Field label={t.newTask.whoGetsText}>
           <Select value={contactId} onValueChange={setContactId} required>
             <SelectTrigger className="h-10 w-full">
-              <SelectValue placeholder="Select…" />
+              <SelectValue placeholder={t.common.selectEllipsis} />
             </SelectTrigger>
             <SelectContent>
               {contacts.map((c) => (
@@ -128,7 +130,7 @@ export function NewCommitment({
             </SelectContent>
           </Select>
         </Field>
-        <Field label="Evidence">
+        <Field label={t.newTask.evidence}>
           <Select
             value={evidenceKind}
             onValueChange={(value) => setEvidenceKind(value as EvidenceKind)}
@@ -137,27 +139,27 @@ export function NewCommitment({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">None</SelectItem>
-              <SelectItem value="note">Note</SelectItem>
-              <SelectItem value="numeric">Numeric result</SelectItem>
-              <SelectItem value="url">URL</SelectItem>
-              <SelectItem value="screenshot">Screenshot path</SelectItem>
-              <SelectItem value="file">File path</SelectItem>
+              <SelectItem value="none">{t.evidence.none}</SelectItem>
+              <SelectItem value="note">{t.evidence.note}</SelectItem>
+              <SelectItem value="numeric">{t.evidence.numeric}</SelectItem>
+              <SelectItem value="url">{t.evidence.url}</SelectItem>
+              <SelectItem value="screenshot">{t.evidence.screenshot}</SelectItem>
+              <SelectItem value="file">{t.evidence.file}</SelectItem>
             </SelectContent>
           </Select>
         </Field>
         {evidenceKind !== "none" && (
-          <Field id="evidence-value" label="Expected or attached evidence">
+          <Field id="evidence-value" label={t.newTask.expectedEvidence}>
             <Input
               id="evidence-value"
               className="h-10"
               value={evidenceValue}
               onChange={(e) => setEvidenceValue(e.target.value)}
-              placeholder="10 emails sent"
+              placeholder={t.newTask.evidenceValuePlaceholder}
             />
           </Field>
         )}
-        <Field label="Recurrence">
+        <Field label={t.newTask.recurrence}>
           <Select
             value={recurrence}
             onValueChange={(value) => setRecurrence(value as Recurrence)}
@@ -166,14 +168,14 @@ export function NewCommitment({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">Does not repeat</SelectItem>
-              <SelectItem value="weekday">Every weekday before coding</SelectItem>
-              <SelectItem value="morning">Every morning before unlocking tools</SelectItem>
+              <SelectItem value="none">{t.recurrence.none}</SelectItem>
+              <SelectItem value="weekday">{t.recurrence.weekday}</SelectItem>
+              <SelectItem value="morning">{t.recurrence.morning}</SelectItem>
             </SelectContent>
           </Select>
         </Field>
         <Button size="lg" disabled={busy || missingContact || !contactId}>
-          Lock tools
+          {t.newTask.lockTools}
         </Button>
       </form>
     </section>

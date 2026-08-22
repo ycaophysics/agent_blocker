@@ -9,15 +9,20 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { formatError, formatWhen } from "@/lib/format";
+import { formatError, formatWhen, localizeRuntime } from "@/lib/format";
 import { isAccountable } from "@/lib/setup";
 import { cn } from "@/lib/utils";
+import { dateLocale, useI18n } from "@/i18n";
+import type { Messages } from "@/i18n/en";
+import type { CommitmentState } from "../types";
 
-function stateLabel(state: string): string {
-  return state.replace(/_/g, " ");
+function stateLabel(state: string, t: Messages): string {
+  return t.states[state as CommitmentState] ?? state.replace(/_/g, " ");
 }
 
 export function Today() {
+  const { t, locale } = useI18n();
+  const when = (iso: string | null | undefined) => formatWhen(iso, dateLocale(locale));
   const [snap, setSnap] = useState<TodaySnapshot | null>(null);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -38,7 +43,7 @@ export function Today() {
       setSettings(nextSettings);
       setLoadError("");
     } catch (err) {
-      setLoadError(formatError(err));
+      setLoadError(formatError(err, t));
     }
     try {
       setContacts(await api.contacts());
@@ -51,7 +56,7 @@ export function Today() {
     refresh();
     const timer = window.setInterval(refresh, 2000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [locale]);
 
   async function onComplete(row: Commitment) {
     setBusyId(row.id);
@@ -59,7 +64,7 @@ export function Today() {
     try {
       await api.complete(row.id, evidence[row.id] || null);
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusyId(null);
       await refresh();
@@ -72,7 +77,7 @@ export function Today() {
     try {
       await api.clearTamper();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setTamperBusy(false);
       await refresh();
@@ -87,7 +92,7 @@ export function Today() {
       await api.requestOverride(row.id, reason[row.id] || "");
       setOverrideFor(null);
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusyId(null);
       await refresh();
@@ -102,7 +107,7 @@ export function Today() {
       await api.requestTamperOverride(tamperContact, tamperReason);
       setTamperReason("");
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setTamperBusy(false);
       await refresh();
@@ -112,10 +117,9 @@ export function Today() {
   if (!snap) {
     return loadError ? (
       <Alert variant="destructive">
-        <AlertTitle>Could not read lock state</AlertTitle>
+        <AlertTitle>{t.today.loadFailedTitle}</AlertTitle>
         <AlertDescription>
-          {loadError} Coding agents stay locked while this is broken. The background process does
-          not depend on this window.
+          {loadError} {t.today.loadFailedBody}
         </AlertDescription>
       </Alert>
     ) : (
@@ -126,7 +130,7 @@ export function Today() {
     );
   }
 
-  const status = snap.locked ? "LOCKED" : "UNLOCKED";
+  const status = snap.locked ? t.status.agentsLocked : t.status.agentsUnlocked;
   const accountable = isAccountable(settings);
 
   return (
@@ -139,12 +143,18 @@ export function Today() {
             : "bg-card ring-foreground/10",
         )}
       >
-        <p className="font-mono text-xs tracking-[0.16em] text-muted-foreground uppercase">
-          Coding agents
+        <p
+          className={cn(
+            "font-mono text-xs text-muted-foreground",
+            locale === "zh-CN" ? "tracking-widest" : "tracking-[0.16em] uppercase",
+          )}
+        >
+          {t.today.codingAgents}
         </p>
         <h1
           className={cn(
-            "mt-1 font-mono text-5xl font-medium tracking-tight",
+            "mt-1 font-mono text-5xl font-medium",
+            locale === "zh-CN" ? "tracking-normal" : "tracking-tight",
             snap.locked ? "text-destructive" : "text-unlocked",
           )}
         >
@@ -154,34 +164,33 @@ export function Today() {
 
       {snap.enforcerError && (
         <Alert variant="destructive">
-          <AlertTitle>Background lock failed to start</AlertTitle>
+          <AlertTitle>{t.today.enforcerFailedTitle}</AlertTitle>
           <AlertDescription>{snap.enforcerError}</AlertDescription>
         </Alert>
       )}
       {!snap.enforcerRunning && !snap.enforcerError && (
         <Alert variant="destructive">
-          <AlertTitle>Background lock is not running</AlertTitle>
-          <AlertDescription>Open Setup and install it, or the GUI is only a display.</AlertDescription>
+          <AlertTitle>{t.today.enforcerStoppedTitle}</AlertTitle>
+          <AlertDescription>{t.today.enforcerStoppedBody}</AlertDescription>
         </Alert>
       )}
       {accountable && snap.unregisteredOverrides.length > 0 && (
         <Alert>
-          <AlertTitle>Override not on the approval server yet</AlertTitle>
+          <AlertTitle>{t.today.overridePendingTitle}</AlertTitle>
           <AlertDescription>
-            {snap.unregisteredOverrides.length} request(s) still retrying. Nothing unlocks until one
-            is approved.
+            {t.today.overridePendingBody(snap.unregisteredOverrides.length)}
           </AlertDescription>
         </Alert>
       )}
       {loadError && (
         <Alert variant="destructive">
-          <AlertTitle>Refresh failed</AlertTitle>
+          <AlertTitle>{t.today.refreshFailed}</AlertTitle>
           <AlertDescription>{loadError}</AlertDescription>
         </Alert>
       )}
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Action failed</AlertTitle>
+          <AlertTitle>{t.today.actionFailed}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
@@ -189,29 +198,37 @@ export function Today() {
       {snap.tamper && (
         <Card className="ring-destructive/40">
           <CardHeader>
-            <p className="font-mono text-xs tracking-[0.16em] text-destructive uppercase">
-              Tamper detected
+            <p
+              className={cn(
+                "font-mono text-xs text-destructive",
+                locale === "zh-CN" ? "tracking-widest" : "tracking-[0.16em] uppercase",
+              )}
+            >
+              {t.today.tamperLabel}
             </p>
-            <CardTitle>Records were changed outside the app</CardTitle>
+            <CardTitle>{t.today.tamperTitle}</CardTitle>
             <CardDescription>
-              {snap.tamper.reason} Detected {formatWhen(snap.tamper.detectedAt)}. Coding agents stay
-              locked until {accountable ? "a contact approves" : "you clear it here"}.
+              {t.today.tamperBody(
+                localizeRuntime(snap.tamper.reason, t),
+                when(snap.tamper.detectedAt),
+                accountable ? t.today.untilContactApproves : t.today.untilYouClear,
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent>
             {accountable ? (
               snap.tamperOverrideRequested ? (
                 <p className="text-sm text-muted-foreground">
-                  Request sent. Waiting for a reply. Reference {snap.tamper.id}.
+                  {t.today.tamperWaiting(snap.tamper.id)}
                 </p>
               ) : contacts.length === 0 ? (
-                <p className="text-sm text-destructive">Add a contact in Setup to ask for a review.</p>
+                <p className="text-sm text-destructive">{t.today.tamperNeedContact}</p>
               ) : (
                 <form className="grid gap-4" onSubmit={onTamperOverride}>
-                  <Field label="Who should review this">
+                  <Field label={t.today.whoReviews}>
                     <Select value={tamperContact} onValueChange={setTamperContact} required>
                       <SelectTrigger className="h-10 w-full">
-                        <SelectValue placeholder="Select a contact" />
+                        <SelectValue placeholder={t.today.selectContact} />
                       </SelectTrigger>
                       <SelectContent>
                         {contacts.map((c) => (
@@ -222,7 +239,7 @@ export function Today() {
                       </SelectContent>
                     </Select>
                   </Field>
-                  <Field label="What happened">
+                  <Field label={t.today.whatHappened}>
                     <Textarea
                       required
                       value={tamperReason}
@@ -230,13 +247,13 @@ export function Today() {
                     />
                   </Field>
                   <Button variant="destructive" size="lg" disabled={tamperBusy}>
-                    Ask them to clear the tamper lock
+                    {t.today.askClearTamper}
                   </Button>
                 </form>
               )
             ) : (
               <Button variant="destructive" size="lg" disabled={tamperBusy} onClick={onClearTamper}>
-                Clear this lock
+                {t.today.clearLock}
               </Button>
             )}
           </CardContent>
@@ -246,36 +263,41 @@ export function Today() {
       {snap.commitments.length === 0
         ? !snap.tamper && (
             <div className="rounded-lg border border-dashed border-border px-5 py-8">
-              <h2 className="text-lg font-medium">No active commitment</h2>
+              <h2 className="text-lg font-medium">{t.today.noCommitment}</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                You write the task. Until then, coding tools are unlocked.
+                {t.today.noCommitmentBody}
               </p>
             </div>
           )
         : snap.commitments.map((row) => (
             <Card key={row.id}>
               <CardHeader>
-                <p className="font-mono text-xs tracking-[0.16em] text-muted-foreground uppercase">
-                  {stateLabel(row.state)}
+                <p
+                  className={cn(
+                    "font-mono text-xs text-muted-foreground",
+                    locale === "zh-CN" ? "tracking-widest" : "tracking-[0.16em] uppercase",
+                  )}
+                >
+                  {stateLabel(row.state, t)}
                 </p>
                 <CardTitle className="text-xl">{row.task}</CardTitle>
                 {row.description ? <CardDescription>{row.description}</CardDescription> : null}
                 {row.deadline ? (
-                  <CardDescription>Deadline {formatWhen(row.deadline)}</CardDescription>
+                  <CardDescription>{t.today.deadline(when(row.deadline))}</CardDescription>
                 ) : null}
                 {row.state === "OVERRIDE_REQUESTED" && (
                   <CardDescription>
-                    Waiting for approval. Reply code {row.overrideCode}.
+                    {t.today.waitingApproval(row.overrideCode ?? "")}
                   </CardDescription>
                 )}
                 {row.state === "OVERRIDE_DENIED" && (
                   <p className="text-sm text-destructive">
-                    Override denied. Do the task, or ask again with a new reason.
+                    {t.today.overrideDenied}
                   </p>
                 )}
               </CardHeader>
               <CardContent className="grid gap-4">
-                <Field id={`evidence-${row.id}`} label="Optional evidence">
+                <Field id={`evidence-${row.id}`} label={t.today.optionalEvidence}>
                   <Input
                     id={`evidence-${row.id}`}
                     className="h-10"
@@ -283,17 +305,17 @@ export function Today() {
                     onChange={(e) =>
                       setEvidence((current) => ({ ...current, [row.id]: e.target.value }))
                     }
-                    placeholder="Note, URL, count, or file path"
+                    placeholder={t.today.evidencePlaceholder}
                   />
                 </Field>
-                <p className="text-sm text-muted-foreground">I finished texts them, then unlocks.</p>
+                <p className="text-sm text-muted-foreground">{t.today.finishedThenUnlocks}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="lg"
                     disabled={busyId === row.id}
                     onClick={() => onComplete(row)}
                   >
-                    I finished
+                    {t.today.iFinished}
                   </Button>
                   <Button
                     size="lg"
@@ -301,17 +323,15 @@ export function Today() {
                     disabled={busyId === row.id}
                     onClick={() => setOverrideFor(row.id)}
                   >
-                    {accountable ? "Request override" : "I didn’t — unlock myself"}
+                    {accountable ? t.today.requestOverride : t.today.unlockMyself}
                   </Button>
                 </div>
                 {overrideFor === row.id && (
                   <form className="grid gap-3 border-t border-border pt-4" onSubmit={(e) => onOverride(e, row)}>
                     <p className="text-sm">
-                      {accountable
-                        ? "You are declaring you did not do the task. Your contact is texted. Coding stays locked until they approve."
-                        : "You are declaring you did not do the task. Your contact is texted. Then tools unlock. They do not have to reply."}
+                      {accountable ? t.today.overrideAccountable : t.today.overrideHonor}
                     </p>
-                    <Field label="Reason">
+                    <Field label={t.today.reason}>
                       <Textarea
                         required
                         value={reason[row.id] || ""}
@@ -321,7 +341,7 @@ export function Today() {
                       />
                     </Field>
                     <Button variant="destructive" size="lg" disabled={busyId === row.id}>
-                      {accountable ? "Send override request" : "Text them and unlock"}
+                      {accountable ? t.today.sendOverride : t.today.textAndUnlock}
                     </Button>
                   </form>
                 )}

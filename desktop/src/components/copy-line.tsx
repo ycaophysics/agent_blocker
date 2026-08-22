@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
 
 export function CopyLine({
   name,
@@ -11,6 +12,7 @@ export function CopyLine({
   hint?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const { t } = useI18n();
 
   return (
     <div className="grid gap-1.5 rounded-md border border-border px-3 py-2">
@@ -30,11 +32,11 @@ export function CopyLine({
             window.setTimeout(() => setCopied(false), 1500);
           }}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied ? t.common.copied : t.common.copy}
         </Button>
       </div>
       <p className="break-all font-mono text-xs text-muted-foreground">
-        {value || "Create passwords first"}
+        {value || t.common.createPasswordsFirst}
       </p>
     </div>
   );
