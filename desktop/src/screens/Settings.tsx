@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api";
-import type { AppSettings, Contact, LockMode, ProtectedTool, Commitment } from "../types";
+import type { AppSettings, Contact, LockMode, ProtectedTool, Commitment, Recurrence } from "../types";
 import { Field } from "@/components/field";
 import {
   AlertDialog,
@@ -16,11 +16,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatError } from "@/lib/format";
+import { credentialKind, formatError, localizeRuntime } from "@/lib/format";
 import { isAccountable } from "@/lib/setup";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/i18n";
 
 export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [tools, setTools] = useState<ProtectedTool[]>([]);
@@ -42,7 +44,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
 
   async function load() {
     setLoadError("");
-    const [s, c, t, r] = await Promise.all([
+    const [s, c, nextTools, r] = await Promise.all([
       api.settings(),
       api.contacts(),
       api.tools(),
@@ -50,13 +52,13 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
     ]);
     setSettings(s);
     setContacts(c);
-    setTools(t);
+    setTools(nextTools);
     setTemplates(r.filter((row) => row.state === "ACTIVE"));
     onChanged?.();
   }
 
   useEffect(() => {
-    load().catch((err) => setLoadError(formatError(err)));
+    load().catch((err) => setLoadError(formatError(err, t)));
   }, []);
 
   async function saveSettings(e: FormEvent) {
@@ -79,10 +81,10 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       setApiSecret("");
       setSigning("");
       setClientToken("");
-      setNotice(`Saved. Credentials are in the ${next.credentialStorage}.`);
+      setNotice(t.settings.savedCredentials(credentialKind(next.credentialStorage)));
       onChanged?.();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     }
   }
 
@@ -99,14 +101,10 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       });
       setSettings(next);
       setPendingHonor(false);
-      setNotice(
-        mode === "honor"
-          ? "You can give up without waiting for a reply. Finishing a task still texts them."
-          : "Giving up stays locked until they text yes. Finish Setup if the website is missing.",
-      );
+      setNotice(mode === "honor" ? t.settings.switchedHonor : t.settings.switchedAccountable);
       onChanged?.();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
       setPendingHonor(false);
     }
   }
@@ -125,7 +123,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       setPhone("");
       await load();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     }
   }
 
@@ -134,9 +132,9 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
     setError("");
     setNotice("");
     try {
-      setNotice(await api.testBackendConnection());
+      setNotice(localizeRuntime(await api.testBackendConnection(), t));
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setTesting(false);
     }
@@ -150,7 +148,10 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       const blocking = await api.contactBlockingTasks(pendingDelete.id);
       if (blocking.length > 0) {
         setError(
-          `${pendingDelete.name} is the accountability contact for: ${blocking.join("; ")}. Close or override those first.`,
+          t.settings.contactBlocking(
+            pendingDelete.name,
+            blocking.map((task) => localizeRuntime(task, t)).join("; "),
+          ),
         );
         setPendingDelete(null);
         return;
@@ -159,7 +160,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       setPendingDelete(null);
       await load();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
       setPendingDelete(null);
     }
   }
@@ -173,61 +174,63 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       setProcessName("");
       await load();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     }
   }
 
   if (!settings) {
     return loadError ? (
       <Alert variant="destructive">
-        <AlertTitle>Settings could not load</AlertTitle>
+        <AlertTitle>{t.settings.loadFailed}</AlertTitle>
         <AlertDescription>{loadError}</AlertDescription>
-        <Button className="mt-3" size="lg" onClick={() => load().catch((err) => setLoadError(formatError(err)))}>
-          Try again
+        <Button className="mt-3" size="lg" onClick={() => load().catch((err) => setLoadError(formatError(err, t)))}>
+          {t.common.tryAgain}
         </Button>
       </Alert>
     ) : (
-      <p className="text-muted-foreground">Loading…</p>
+      <p className="text-muted-foreground">{t.common.loading}</p>
     );
   }
 
   return (
     <section className="grid gap-6">
       <div>
-        <h1 className="text-3xl font-medium tracking-tight">Settings</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Change how you unlock, and what you entered during setup.</p>
+        <h1 className="text-3xl font-medium tracking-tight">{t.settings.title}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t.settings.intro}</p>
       </div>
       {loadError && (
         <Alert variant="destructive">
-          <AlertTitle>Refresh failed</AlertTitle>
+          <AlertTitle>{t.settings.refreshFailed}</AlertTitle>
           <AlertDescription>{loadError}</AlertDescription>
         </Alert>
       )}
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Could not save</AlertTitle>
+          <AlertTitle>{t.settings.saveFailed}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       {notice && (
         <Alert>
-          <AlertTitle>Saved</AlertTitle>
+          <AlertTitle>{t.common.saved}</AlertTitle>
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       )}
 
       <Tabs defaultValue="you">
         <TabsList variant="line" className="w-full justify-start">
-          <TabsTrigger value="you">You</TabsTrigger>
-          <TabsTrigger value="service">Texts{isAccountable(settings) ? " & website" : ""}</TabsTrigger>
-          <TabsTrigger value="contacts">People</TabsTrigger>
-          <TabsTrigger value="tools">Blocked apps</TabsTrigger>
-          <TabsTrigger value="enforcer">Stay locked</TabsTrigger>
+          <TabsTrigger value="you">{t.settings.tabYou}</TabsTrigger>
+          <TabsTrigger value="service">
+            {isAccountable(settings) ? t.settings.tabServiceAccountable : t.settings.tabService}
+          </TabsTrigger>
+          <TabsTrigger value="contacts">{t.settings.tabPeople}</TabsTrigger>
+          <TabsTrigger value="tools">{t.settings.tabTools}</TabsTrigger>
+          <TabsTrigger value="enforcer">{t.settings.tabEnforcer}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="you" className="mt-4">
           <form className="grid max-w-xl gap-4" onSubmit={saveSettings}>
-            <Field id="display-name" label="Your name" hint="Shown in the text when you finish.">
+            <Field id="display-name" label={t.settings.yourName} hint={t.settings.yourNameHint}>
               <Input
                 id="display-name"
                 className="h-10"
@@ -235,10 +238,10 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 onChange={(e) => setSettings({ ...settings, displayName: e.target.value })}
               />
             </Field>
-            <Button size="lg">Save name</Button>
+            <Button size="lg">{t.settings.saveName}</Button>
           </form>
           <div className="mt-8 grid max-w-xl gap-3">
-            <p className="text-sm font-medium">If you give up</p>
+            <p className="text-sm font-medium">{t.settings.ifGiveUp}</p>
             <button
               type="button"
               onClick={() => {
@@ -251,14 +254,14 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                   : "border-border hover:bg-muted/40",
               )}
             >
-              <p className="font-medium">I can give up without a reply</p>
+              <p className="font-medium">{t.settings.honorTitle}</p>
               <p
                 className={cn(
                   "mt-1 text-sm leading-relaxed",
                   settings.lockMode === "honor" ? "text-primary-foreground/80" : "text-muted-foreground",
                 )}
               >
-                They still get a text when you finish, and if you give up. They do not have to reply.
+                {t.settings.honorBody}
               </p>
             </button>
             <button
@@ -273,7 +276,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                   : "border-border hover:bg-muted/40",
               )}
             >
-              <p className="font-medium">They have to reply yes if I give up</p>
+              <p className="font-medium">{t.settings.accountableTitle}</p>
               <p
                 className={cn(
                   "mt-1 text-sm leading-relaxed",
@@ -282,7 +285,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                     : "text-muted-foreground",
                 )}
               >
-                They still get a text when you finish. If you don’t, they have to text yes.
+                {t.settings.accountableBody}
               </p>
             </button>
           </div>
@@ -291,16 +294,13 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
         <TabsContent value="service" className="mt-4">
           <form className="grid max-w-xl gap-4" onSubmit={saveSettings}>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Every finished task texts your person through Sendblue.
-              {isAccountable(settings)
-                ? " If you give up, their yes/no is stored on a website you don’t control."
-                : " If you give up, they still get the override text, then you unlock — they do not have to reply."}
+              {isAccountable(settings) ? t.settings.serviceAccountable : t.settings.serviceHonor}
             </p>
             {isAccountable(settings) && (
               <Field
                 id="backend-url"
-                label="Yes/no website address"
-                hint="The public https:// link from Railway. Not this computer."
+                label={t.settings.backendUrl}
+                hint={t.settings.backendUrlHint}
               >
                 <Input
                   id="backend-url"
@@ -310,7 +310,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 />
               </Field>
             )}
-            <Field id="from-number" label="Number texts come from" hint="Your Sendblue number, like +1 555 123 4567">
+            <Field id="from-number" label={t.settings.fromNumber} hint={t.settings.fromNumberHint}>
               <Input
                 id="from-number"
                 className="h-10"
@@ -321,8 +321,8 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
             </Field>
             <Field
               id="api-key"
-              label="Sendblue key"
-              hint={settings.sendblueConfigured ? "Already saved. Leave blank to keep it." : undefined}
+              label={t.settings.sendblueKey}
+              hint={settings.sendblueConfigured ? t.common.alreadySaved : undefined}
             >
               <Input
                 id="api-key"
@@ -333,7 +333,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 autoComplete="off"
               />
             </Field>
-            <Field id="api-secret" label="Sendblue password">
+            <Field id="api-secret" label={t.settings.sendbluePassword}>
               <Input
                 id="api-secret"
                 className="h-10"
@@ -347,11 +347,11 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
               <>
                 <Field
                   id="signing"
-                  label="Approval password"
+                  label={t.settings.approvalPassword}
                   hint={
                     settings.overrideSigningSecretConfigured
-                      ? "Already saved. Leave blank to keep it."
-                      : "Same value as OVERRIDE_SIGNING_SECRET on Railway."
+                      ? t.common.alreadySaved
+                      : t.settings.approvalPasswordHint
                   }
                 >
                   <Input
@@ -365,11 +365,11 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 </Field>
                 <Field
                   id="client-token"
-                  label="App password"
+                  label={t.settings.appPassword}
                   hint={
                     settings.backendClientTokenConfigured
-                      ? "Already saved. Leave blank to keep it."
-                      : "Same value as CLIENT_API_TOKEN on Railway."
+                      ? t.common.alreadySaved
+                      : t.settings.appPasswordHint
                   }
                 >
                   <Input
@@ -383,14 +383,16 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 </Field>
               </>
             )}
-            <p className="text-sm text-muted-foreground">Saved in {settings.credentialStorage}.</p>
+            <p className="text-sm text-muted-foreground">
+              {t.settings.savedIn(credentialKind(settings.credentialStorage))}
+            </p>
             <div className="flex flex-wrap gap-2">
               <Button size="lg" className="h-11">
-                Save
+                {t.settings.save}
               </Button>
               {isAccountable(settings) && (
                 <Button type="button" size="lg" className="h-11" variant="outline" disabled={testing} onClick={testConnection}>
-                  {testing ? "Checking…" : "Check that it works"}
+                  {testing ? t.common.checking : t.settings.checkWorks}
                 </Button>
               )}
             </div>
@@ -399,13 +401,13 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
 
         <TabsContent value="contacts" className="mt-4 grid max-w-xl gap-4">
           <p className="text-sm text-muted-foreground">
-            They get a text whenever you finish a task.
+            {t.settings.peopleIntro}
           </p>
           <form className="grid gap-4" onSubmit={addContact}>
-            <Field id="contact-name" label="Name">
+            <Field id="contact-name" label={t.settings.name}>
               <Input id="contact-name" className="h-10" value={name} onChange={(e) => setName(e.target.value)} required />
             </Field>
-            <Field id="contact-phone" label="Phone" hint="Any common format.">
+            <Field id="contact-phone" label={t.settings.phone} hint={t.settings.phoneHint}>
               <Input
                 id="contact-phone"
                 className="h-10 font-mono"
@@ -415,7 +417,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 required
               />
             </Field>
-            <Button size="lg">Add contact</Button>
+            <Button size="lg">{t.settings.addContact}</Button>
           </form>
           <ul>
             {contacts.map((c) => (
@@ -424,7 +426,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                   {c.name} <span className="font-mono text-sm text-muted-foreground">{c.phone}</span>
                 </span>
                 <Button type="button" variant="outline" onClick={() => setPendingDelete(c)}>
-                  Remove
+                  {t.settings.remove}
                 </Button>
               </li>
             ))}
@@ -433,28 +435,28 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
 
         <TabsContent value="tools" className="mt-4 grid max-w-xl gap-4">
           <p className="text-sm text-muted-foreground">
-            Listed agents are killed while a commitment is active. Add a harmless executable to test.
+            {t.settings.toolsIntro}
           </p>
           <ul>
-            {tools.map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-3 border-b border-border py-3">
+            {tools.map((tool) => (
+              <li key={tool.id} className="flex items-center justify-between gap-3 border-b border-border py-3">
                 <span>
-                  {t.name}{" "}
-                  <span className="font-mono text-sm text-muted-foreground">{t.processNames.join(", ")}</span>
+                  {tool.name}{" "}
+                  <span className="font-mono text-sm text-muted-foreground">{tool.processNames.join(", ")}</span>
                 </span>
-                {t.custom && (
-                  <Button type="button" variant="outline" onClick={() => api.removeTool(t.id).then(load)}>
-                    Remove
+                {tool.custom && (
+                  <Button type="button" variant="outline" onClick={() => api.removeTool(tool.id).then(load)}>
+                    {t.settings.remove}
                   </Button>
                 )}
               </li>
             ))}
           </ul>
           <form className="grid gap-4" onSubmit={addTool}>
-            <Field id="tool-name" label="Custom tool name">
+            <Field id="tool-name" label={t.settings.customTool}>
               <Input id="tool-name" className="h-10" value={toolName} onChange={(e) => setToolName(e.target.value)} />
             </Field>
-            <Field id="process-name" label="Process name" hint="Example: notepad.exe">
+            <Field id="process-name" label={t.settings.processName} hint={t.settings.processHint}>
               <Input
                 id="process-name"
                 className="h-10 font-mono"
@@ -462,18 +464,18 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
                 onChange={(e) => setProcessName(e.target.value)}
               />
             </Field>
-            <Button size="lg">Add executable</Button>
+            <Button size="lg">{t.settings.addExecutable}</Button>
           </form>
           {templates.length > 0 && (
             <div className="grid gap-2">
-              <h2 className="text-base font-medium">Recurring rules</h2>
+              <h2 className="text-base font-medium">{t.settings.recurringRules}</h2>
               {templates.map((row) => (
                 <div key={row.id} className="flex items-center justify-between gap-3 border-b border-border py-3">
                   <span>
-                    {row.task} · {row.recurrence}
+                    {row.task} · {t.recurrence[row.recurrence as Recurrence] ?? row.recurrence}
                   </span>
                   <Button type="button" variant="outline" onClick={() => api.endRule(row.id).then(load)}>
-                    End rule
+                    {t.settings.endRule}
                   </Button>
                 </div>
               ))}
@@ -483,7 +485,7 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
 
         <TabsContent value="enforcer" className="mt-4 grid max-w-xl gap-4">
           <p className="text-sm text-muted-foreground">
-            The lock lives in a background process. Uninstall is allowed only while nothing is locked.
+            {t.settings.enforcerIntro}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -492,11 +494,11 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
               onClick={() =>
                 api
                   .installEnforcer()
-                  .then((path) => setNotice(`Background lock installed: ${path}`))
-                  .catch((err) => setError(formatError(err)))
+                  .then((path) => setNotice(t.settings.installed(path)))
+                  .catch((err) => setError(formatError(err, t)))
               }
             >
-              Install login persistence
+              {t.settings.installPersistence}
             </Button>
             <Button
               size="lg"
@@ -505,11 +507,11 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
               onClick={() =>
                 api
                   .uninstallPersistence()
-                  .then(() => setNotice("Login item removed."))
-                  .catch((err) => setError(formatError(err)))
+                  .then(() => setNotice(t.settings.loginRemoved))
+                  .catch((err) => setError(formatError(err, t)))
               }
             >
-              Remove login item
+              {t.settings.removeLoginItem}
             </Button>
           </div>
         </TabsContent>
@@ -518,14 +520,14 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       <AlertDialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove {pendingDelete?.name}?</AlertDialogTitle>
+            <AlertDialogTitle>{t.settings.removeContactTitle(pendingDelete?.name ?? "")}</AlertDialogTitle>
             <AlertDialogDescription>
-              Contacts still named on an open commitment cannot be removed.
+              {t.settings.removeContactBody}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep contact</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmRemoveContact}>Remove</AlertDialogAction>
+            <AlertDialogCancel>{t.settings.keepContact}</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmRemoveContact}>{t.settings.remove}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -533,16 +535,15 @@ export function SettingsScreen({ onChanged }: { onChanged?: () => void }) {
       <AlertDialog open={pendingHonor} onOpenChange={(open) => !open && setPendingHonor(false)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Give up without a reply?</AlertDialogTitle>
+            <AlertDialogTitle>{t.settings.honorDialogTitle}</AlertDialogTitle>
             <AlertDialogDescription>
-              Finishing a task still texts them. If you give up, they still get the override text,
-              then you unlock without their yes.
+              {t.settings.honorDialogBody}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep it hard</AlertDialogCancel>
+            <AlertDialogCancel>{t.settings.keepHard}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void saveLockMode("honor")}>
-              I can give up without a reply
+              {t.settings.honorTitle}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

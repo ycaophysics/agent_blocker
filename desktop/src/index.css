@@ -132,6 +132,12 @@
     @apply font-sans;
     color-scheme: dark;
   }
+  html[lang="zh-CN"] {
+    --font-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
+      "Microsoft YaHei", "IBM Plex Sans Fallback", sans-serif;
+    --font-mono: "IBM Plex Mono", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
+      "Microsoft YaHei", "IBM Plex Mono Fallback", monospace;
+  }
   body {
     @apply bg-background text-foreground text-base antialiased;
   }

@@ -10,12 +10,14 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import {
   formatError,
+  localizeRuntime,
   openExternal,
   randomSecret,
   webhookUrl,
 } from "@/lib/format";
-import { evaluateSetup, isAccountable, setupComplete, setupProgress } from "@/lib/setup";
+import { evaluateSetup, isAccountable, setupComplete, setupProgress, type SetupStepId } from "@/lib/setup";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/i18n";
 
 function looksLikeLocalhost(url: string): boolean {
   return /127\.0\.0\.1|localhost/i.test(url);
@@ -46,6 +48,7 @@ export function SetupScreen({
   const [apiSecret, setApiSecret] = useState("");
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const { t, locale } = useI18n();
 
   const steps = useMemo(
     () => evaluateSetup(settings, contacts.length, enforcerRunning),
@@ -83,7 +86,7 @@ export function SetupScreen({
       .then(({ steps: nextSteps }) => {
         jumpToFirstOpen(nextSteps);
       })
-      .catch((err) => setLoadError(formatError(err)));
+      .catch((err) => setLoadError(formatError(err, t)));
   }, []);
 
   function goNext() {
@@ -126,7 +129,7 @@ export function SetupScreen({
       const { steps: nextSteps } = await load();
       jumpToFirstOpen(nextSteps);
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -140,7 +143,7 @@ export function SetupScreen({
       await persistSettings({ displayName });
       goNext();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -163,7 +166,7 @@ export function SetupScreen({
       onChanged();
       goNext();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -181,7 +184,7 @@ export function SetupScreen({
       });
       goNext();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -194,7 +197,7 @@ export function SetupScreen({
     setSigning(approval);
     setClientToken(app);
     setWebhookSecret(texts);
-    setNotice("Passwords created. Copy them into Railway, then paste the website address below.");
+    setNotice(t.setup.passwordsCreated);
   }
 
   async function saveBackend(e: FormEvent) {
@@ -208,10 +211,10 @@ export function SetupScreen({
         overrideSigningSecret: signing || undefined,
         backendClientToken: clientToken || undefined,
       });
-      setNotice(await api.testBackendConnection());
+      setNotice(localizeRuntime(await api.testBackendConnection(), t));
       goNext();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -222,11 +225,11 @@ export function SetupScreen({
     setError("");
     try {
       await api.installEnforcer();
-      setNotice("This window can close. Coding tools stay blocked.");
+      setNotice(t.setup.windowCanClose);
       await load();
       onChanged();
     } catch (err) {
-      setError(formatError(err));
+      setError(formatError(err, t));
     } finally {
       setBusy(false);
     }
@@ -235,11 +238,11 @@ export function SetupScreen({
   if (!settings) {
     return loadError ? (
       <Alert variant="destructive">
-        <AlertTitle>Could not open setup</AlertTitle>
+        <AlertTitle>{t.setup.loadFailed}</AlertTitle>
         <AlertDescription>{loadError}</AlertDescription>
       </Alert>
     ) : (
-      <p className="text-muted-foreground">Loading…</p>
+      <p className="text-muted-foreground">{t.common.loading}</p>
     );
   }
 
@@ -247,17 +250,16 @@ export function SetupScreen({
     return (
       <section className="grid max-w-xl gap-6">
         <div>
-          <p className="text-sm text-muted-foreground">How this app works</p>
-          <h1 className="mt-1 text-3xl font-medium tracking-tight">You write a task. Coding tools lock.</h1>
+          <p className="text-sm text-muted-foreground">{t.setup.howItWorks}</p>
+          <h1 className="mt-1 text-3xl font-medium tracking-tight">{t.setup.headline}</h1>
           <p className="mt-3 text-muted-foreground">
-            When you finish, this app texts the person you name. Every time. Tools unlock after that
-            text goes out.
+            {t.setup.finishTexts}
           </p>
-          <p className="text-muted-foreground">If you give up instead, that’s the part you choose.</p>
+          <p className="text-muted-foreground">{t.setup.giveUpChoice}</p>
         </div>
         {error && (
           <Alert variant="destructive">
-            <AlertTitle>That didn’t work</AlertTitle>
+            <AlertTitle>{t.setup.failed}</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
@@ -271,10 +273,9 @@ export function SetupScreen({
               "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
             )}
           >
-            <p className="text-lg font-medium">I can give up without a reply</p>
+            <p className="text-lg font-medium">{t.setup.honorTitle}</p>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              They get a text when you finish, and if you give up. If you give up, you unlock after
-              that text goes out. They do not have to reply. No website.
+              {t.setup.honorBody}
             </p>
           </button>
           <button
@@ -286,10 +287,9 @@ export function SetupScreen({
               "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
             )}
           >
-            <p className="text-lg font-medium">They have to reply yes if I give up</p>
+            <p className="text-lg font-medium">{t.setup.accountableTitle}</p>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              They still get a text when you finish. If you don’t finish, they have to text yes.
-              There is no unlock button on this computer. Needs a tiny website you don’t control.
+              {t.setup.accountableBody}
             </p>
           </button>
         </div>
@@ -305,10 +305,10 @@ export function SetupScreen({
       <div className="grid gap-2">
         {showStepNav && (
           <p className="text-sm text-muted-foreground">
-            Step {step + 1} of {steps.length} · {progress.done} done
+            {t.setup.stepOf(step + 1, steps.length, progress.done)}
           </p>
         )}
-        <h1 className="text-3xl font-medium tracking-tight">Get ready to lock</h1>
+        <h1 className="text-3xl font-medium tracking-tight">{t.setup.getReady}</h1>
         <Button
           type="button"
           variant="link"
@@ -316,9 +316,7 @@ export function SetupScreen({
           disabled={busy}
           onClick={() => chooseMode(honor ? "accountable" : "honor")}
         >
-          {honor
-            ? "They should have to reply yes if I give up"
-            : "I can give up without a reply instead"}
+          {honor ? t.setup.switchToAccountable : t.setup.switchToHonor}
         </Button>
         {showStepNav && (
           <Progress value={(progress.done / Math.max(progress.total, 1)) * 100} className="mt-2 h-1.5" />
@@ -344,10 +342,10 @@ export function SetupScreen({
                       : "border-dashed border-border text-muted-foreground"
                 }`}
               >
-                <span className="text-[11px] uppercase tracking-wide">
-                  {index + 1} · {item.done ? "done" : "next"}
+                <span className={`text-[11px] tracking-wide ${locale === "zh-CN" ? "" : "uppercase"}`}>
+                  {index + 1} · {item.done ? t.setup.done : t.setup.next}
                 </span>
-                {item.title}
+                {t.setup.steps[item.id as SetupStepId].title}
               </button>
             </li>
           ))}
@@ -356,13 +354,13 @@ export function SetupScreen({
 
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>That didn’t work</AlertTitle>
+          <AlertTitle>{t.setup.failed}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       {notice && (
         <Alert>
-          <AlertTitle>Saved</AlertTitle>
+          <AlertTitle>{t.common.saved}</AlertTitle>
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       )}
@@ -371,14 +369,14 @@ export function SetupScreen({
         {current.id === "name" && (
           <>
             <CardHeader>
-              <CardTitle>What should texts call you?</CardTitle>
+              <CardTitle>{t.setup.nameTitle}</CardTitle>
               <CardDescription>
-                Your person will see this name: “Alex marked the task complete.”
+                {t.setup.nameBody}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <form className="grid gap-4" onSubmit={saveName}>
-                <Field id="setup-name" label="Your name">
+                <Field id="setup-name" label={t.setup.yourName}>
                   <Input
                     id="setup-name"
                     className="h-10"
@@ -389,7 +387,7 @@ export function SetupScreen({
                   />
                 </Field>
                 <Button size="lg" className="h-11 w-fit" disabled={busy || !displayName.trim()}>
-                  Continue
+                  {t.common.continue}
                 </Button>
               </form>
             </CardContent>
@@ -399,11 +397,9 @@ export function SetupScreen({
         {current.id === "contact" && (
           <>
             <CardHeader>
-              <CardTitle>Who gets a text when you finish?</CardTitle>
+              <CardTitle>{t.setup.contactTitle}</CardTitle>
               <CardDescription>
-                {honor
-                  ? "Every time you finish or give up, they get a message. They do not have to reply for you to unlock."
-                  : "Every time you mark a task done, they get a message. If you give up, they have to text yes."}
+                {honor ? t.setup.contactHonor : t.setup.contactAccountable}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -421,7 +417,7 @@ export function SetupScreen({
                     ))}
                   </ul>
                 )}
-                <Field id="setup-contact-name" label="Their name">
+                <Field id="setup-contact-name" label={t.setup.theirName}>
                   <Input
                     id="setup-contact-name"
                     className="h-10"
@@ -432,8 +428,8 @@ export function SetupScreen({
                 </Field>
                 <Field
                   id="setup-contact-phone"
-                  label="Their phone"
-                  hint="Include country code, like +1 555 123 4567"
+                  label={t.setup.theirPhone}
+                  hint={t.setup.phoneHint}
                 >
                   <Input
                     id="setup-contact-phone"
@@ -446,11 +442,11 @@ export function SetupScreen({
                 </Field>
                 <div className="flex flex-wrap gap-2">
                   <Button size="lg" className="h-11" disabled={busy}>
-                    Save this person
+                    {t.setup.savePerson}
                   </Button>
                   {contacts.length > 0 && (
                     <Button type="button" size="lg" className="h-11" variant="outline" onClick={goNext}>
-                      Continue
+                      {t.common.continue}
                     </Button>
                   )}
                 </div>
@@ -462,10 +458,9 @@ export function SetupScreen({
         {current.id === "sendblue" && (
           <>
             <CardHeader>
-              <CardTitle>How do the texts get sent?</CardTitle>
+              <CardTitle>{t.setup.sendblueTitle}</CardTitle>
               <CardDescription>
-                This app does not text from your phone. It uses Sendblue, a paid iMessage/SMS
-                service. Sign up, then paste the three values Sendblue shows you.
+                {t.setup.sendblueBody}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -476,12 +471,12 @@ export function SetupScreen({
                   className="h-11 w-fit"
                   onClick={() => openExternal("https://sendblue.co")}
                 >
-                  Open Sendblue
+                  {t.setup.openSendblue}
                 </Button>
                 <Field
                   id="setup-from"
-                  label="Number the texts come from"
-                  hint="The Sendblue number, like +1 555 123 4567"
+                  label={t.setup.fromNumber}
+                  hint={t.setup.fromNumberHint}
                 >
                   <Input
                     id="setup-from"
@@ -494,8 +489,8 @@ export function SetupScreen({
                 </Field>
                 <Field
                   id="setup-key"
-                  label="Sendblue key"
-                  hint={settings.sendblueConfigured ? "Already saved. Leave blank to keep it." : "Called API key id in Sendblue"}
+                  label={t.setup.sendblueKey}
+                  hint={settings.sendblueConfigured ? t.common.alreadySaved : t.setup.sendblueKeyHint}
                 >
                   <Input
                     id="setup-key"
@@ -506,7 +501,7 @@ export function SetupScreen({
                     autoComplete="off"
                   />
                 </Field>
-                <Field id="setup-secret" label="Sendblue password" hint="Called API secret in Sendblue">
+                <Field id="setup-secret" label={t.setup.sendbluePassword} hint={t.setup.sendbluePasswordHint}>
                   <Input
                     id="setup-secret"
                     className="h-10"
@@ -517,7 +512,7 @@ export function SetupScreen({
                   />
                 </Field>
                 <Button size="lg" className="h-11 w-fit" disabled={busy}>
-                  Save texting
+                  {t.setup.saveTexting}
                 </Button>
               </form>
             </CardContent>
@@ -527,24 +522,22 @@ export function SetupScreen({
         {current.id === "backend" && (
           <>
             <CardHeader>
-              <CardTitle>Why a website?</CardTitle>
+              <CardTitle>{t.setup.backendTitle}</CardTitle>
               <CardDescription>
-                If “yes, unlock me” lived on this computer, you could click it. So a tiny website
-                on the internet is the only place that records your person’s reply. You set it up
-                once. You never log into it to cheat.
+                {t.setup.backendBody}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <form className="grid gap-5" onSubmit={saveBackend}>
                 <ol className="grid list-decimal gap-2 pl-5 text-sm leading-relaxed text-muted-foreground">
-                  <li>Create passwords here (so you don’t have to invent them).</li>
-                  <li>Open Railway and deploy this GitHub project. Root folder: backend.</li>
-                  <li>Paste the passwords into Railway → Variables, using the names shown.</li>
-                  <li>Generate a public address, then paste that address below.</li>
+                  <li>{t.setup.backendStep1}</li>
+                  <li>{t.setup.backendStep2}</li>
+                  <li>{t.setup.backendStep3}</li>
+                  <li>{t.setup.backendStep4}</li>
                 </ol>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" className="h-11" onClick={makePasswords}>
-                    Create passwords
+                    {t.setup.createPasswords}
                   </Button>
                   <Button
                     type="button"
@@ -552,53 +545,53 @@ export function SetupScreen({
                     className="h-11"
                     onClick={() => openExternal("https://railway.app")}
                   >
-                    Open Railway
+                    {t.setup.openRailway}
                   </Button>
                 </div>
                 <div className="grid gap-2">
-                  <p className="text-sm font-medium">Paste these into Railway Variables</p>
+                  <p className="text-sm font-medium">{t.setup.pasteVariables}</p>
                   <CopyLine
                     name="OVERRIDE_SIGNING_SECRET"
-                    hint="Proves a yes is real"
+                    hint={t.setup.hintSigning}
                     value={signing}
                   />
                   <CopyLine
                     name="CLIENT_API_TOKEN"
-                    hint="Lets this app ask the website"
+                    hint={t.setup.hintClient}
                     value={clientToken}
                   />
                   <CopyLine
                     name="SENDBLUE_WEBHOOK_SECRET"
-                    hint="Proves a text is really from Sendblue — also paste this in Sendblue as the webhook secret"
+                    hint={t.setup.hintWebhook}
                     value={webhookSecret}
                   />
                   <CopyLine
                     name="SENDBLUE_FROM_NUMBER"
-                    hint="Same number as the previous step"
+                    hint={t.setup.hintFromNumber}
                     value={fromNumber}
                   />
                   {apiKey ? (
-                    <CopyLine name="SENDBLUE_API_KEY_ID" hint="Same Sendblue key as the previous step" value={apiKey} />
+                    <CopyLine name="SENDBLUE_API_KEY_ID" hint={t.setup.hintApiKey} value={apiKey} />
                   ) : (
                     <p className="text-sm text-muted-foreground">
-                      Also add SENDBLUE_API_KEY_ID and SENDBLUE_API_SECRET on Railway, copied from Sendblue.
+                      {t.setup.missingSendblueVars}
                     </p>
                   )}
                   {apiSecret ? (
-                    <CopyLine name="SENDBLUE_API_SECRET" hint="Same Sendblue password as the previous step" value={apiSecret} />
+                    <CopyLine name="SENDBLUE_API_SECRET" hint={t.setup.hintApiSecret} value={apiSecret} />
                   ) : null}
                 </div>
                 {backendUrl && !looksLikeLocalhost(backendUrl) && webhookSecret && (
                   <CopyLine
-                    name="Sendblue incoming-text address"
-                    hint="On Sendblue, set the receive webhook to this"
+                    name={t.setup.incomingAddress}
+                    hint={t.setup.incomingHint}
                     value={webhookUrl(backendUrl)}
                   />
                 )}
                 <Field
                   id="setup-url"
-                  label="The public address Railway gives you"
-                  hint="Starts with https://. Not this computer — if it ran here, you could unlock yourself."
+                  label={t.setup.publicAddress}
+                  hint={t.setup.publicAddressHint}
                 >
                   <Input
                     id="setup-url"
@@ -611,11 +604,11 @@ export function SetupScreen({
                 </Field>
                 <Field
                   id="setup-signing"
-                  label="Approval password"
+                  label={t.setup.approvalPassword}
                   hint={
                     settings.overrideSigningSecretConfigured
-                      ? "Already saved. Leave blank to keep it."
-                      : "Same as OVERRIDE_SIGNING_SECRET above"
+                      ? t.common.alreadySaved
+                      : t.setup.approvalSame
                   }
                 >
                   <Input
@@ -629,11 +622,11 @@ export function SetupScreen({
                 </Field>
                 <Field
                   id="setup-token"
-                  label="App password"
+                  label={t.setup.appPassword}
                   hint={
                     settings.backendClientTokenConfigured
-                      ? "Already saved. Leave blank to keep it."
-                      : "Same as CLIENT_API_TOKEN above"
+                      ? t.common.alreadySaved
+                      : t.setup.appSame
                   }
                 >
                   <Input
@@ -646,7 +639,7 @@ export function SetupScreen({
                   />
                 </Field>
                 <Button size="lg" className="h-11 w-fit" disabled={busy}>
-                  {busy ? "Checking…" : "Check that it works"}
+                  {busy ? t.common.checking : t.setup.checkWorks}
                 </Button>
               </form>
             </CardContent>
@@ -656,25 +649,22 @@ export function SetupScreen({
         {current.id === "enforcer" && (
           <>
             <CardHeader>
-              <CardTitle>Keep blocking if you quit</CardTitle>
+              <CardTitle>{t.setup.enforcerTitle}</CardTitle>
               <CardDescription>
-                This window is just the controls. A small helper keeps coding tools blocked even
-                after you close it.
+                {t.setup.enforcerBody}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4">
               <p className="text-sm text-muted-foreground">
-                {enforcerRunning
-                  ? "The helper is running. You can close this window."
-                  : "The helper is off. Coding tools can still sneak through."}
+                {enforcerRunning ? t.setup.helperOn : t.setup.helperOff}
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button size="lg" className="h-11" type="button" disabled={busy} onClick={installLock}>
-                  Keep blocking after I quit
+                  {t.setup.keepBlocking}
                 </Button>
                 {setupComplete(steps) && (
                   <Button size="lg" className="h-11" type="button" onClick={onFinished}>
-                    I’m ready
+                    {t.setup.imReady}
                   </Button>
                 )}
               </div>
@@ -685,9 +675,7 @@ export function SetupScreen({
                 disabled={busy}
                 onClick={() => chooseMode(honor ? "accountable" : "honor")}
               >
-                {honor
-                  ? "They should have to reply yes if I give up"
-                  : "I can give up without a reply instead"}
+                {honor ? t.setup.switchToAccountable : t.setup.switchToHonor}
               </Button>
             </CardContent>
           </>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { AppShell, type Screen } from "@/components/app-shell";
+import { LocaleProvider } from "@/i18n";
 import { History } from "./screens/History";
 import { NewCommitment } from "./screens/NewCommitment";
 import { SettingsScreen } from "./screens/Settings";
@@ -48,41 +49,43 @@ function App() {
   }, []);
 
   return (
-    <TooltipProvider>
-      <AppShell
-        screen={screen}
-        onScreen={setScreen}
-        locked={locked}
-        setupSteps={setupSteps}
-      >
-        {screen === "setup" && (
-          <SetupScreen
-            onFinished={() => {
-              refreshChrome().catch(() => undefined);
-              setScreen("today");
-            }}
-            onChanged={() => {
-              refreshChrome().catch(() => undefined);
-            }}
-          />
-        )}
-        {screen === "today" && <Today key={todayKey} />}
-        {screen === "new" && (
-          <NewCommitment
-            onCreated={() => {
-              setTodayKey((n) => n + 1);
-              setScreen("today");
-            }}
-            onNeedContact={() => setScreen("setup")}
-          />
-        )}
-        {screen === "history" && <History />}
-        {screen === "settings" && (
-          <SettingsScreen onChanged={() => refreshChrome().catch(() => undefined)} />
-        )}
-      </AppShell>
-      <Toaster />
-    </TooltipProvider>
+    <LocaleProvider>
+      <TooltipProvider>
+        <AppShell
+          screen={screen}
+          onScreen={setScreen}
+          locked={locked}
+          setupSteps={setupSteps}
+        >
+          {screen === "setup" && (
+            <SetupScreen
+              onFinished={() => {
+                refreshChrome().catch(() => undefined);
+                setScreen("today");
+              }}
+              onChanged={() => {
+                refreshChrome().catch(() => undefined);
+              }}
+            />
+          )}
+          {screen === "today" && <Today key={todayKey} />}
+          {screen === "new" && (
+            <NewCommitment
+              onCreated={() => {
+                setTodayKey((n) => n + 1);
+                setScreen("today");
+              }}
+              onNeedContact={() => setScreen("setup")}
+            />
+          )}
+          {screen === "history" && <History />}
+          {screen === "settings" && (
+            <SettingsScreen onChanged={() => refreshChrome().catch(() => undefined)} />
+          )}
+        </AppShell>
+        <Toaster />
+      </TooltipProvider>
+    </LocaleProvider>
   );
 }
 
